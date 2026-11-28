@@ -1,0 +1,24 @@
+name: sync-snapshot
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: github.repository == 'wdhdc/HSL'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply snapshot
+        run: |
+          curl -fsSL "https://aka.doubaocdn.com/s/T3K7IL5ilI" -o /tmp/sync.tgz
+          tar xzf /tmp/sync.tgz -C .
+          rm -f .github/workflows/sync.yml
+          git config user.name "wdhdc"
+          git config user.email "wdhdc@users.noreply.github.com"
+          git add -A
+          git commit -m "新增多发行版选择、系统配置与桌面方案、图形包管理器、磁盘导入导出，并修复终端光标与 Dock 点击"
+          git push
