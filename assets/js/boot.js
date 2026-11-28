@@ -466,6 +466,29 @@
      只看有没有进展：串口每吐一批字节、磁盘每读到一段数据都记一次心跳，连续 45 秒没心跳才判失败。 */
   var lastBeat = 0, beatTimer = 0;
   function beat() { lastBeat = Date.now(); }
+  /* v86 的分片磁盘是它自己发 XHR 拉的，不走 download-progress 事件。慢网络上一次要并发拉十几片、
+     总量几十 MB，这段时间串口一声不响，光靠 download-progress 记心跳会被上面的看门狗当成挂死。
+     所以这里给 XHR 挂一层钩子：磁盘分片的字节数既累计到「已下载」，也算一次心跳。 */
+  (function () {
+    var open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, u) {
+      this.__lihUrl = String(u || '');
+      return open.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      var xhr = this;
+      if (/\/disk-\d+-\d+\.img(\.zst)?(\?|$)/.test(xhr.__lihUrl)) {
+        var seen = 0;
+        xhr.addEventListener('progress', function (e) {
+          var n = e.loaded || 0;
+          if (n > seen) { bootState.dlBytes += n - seen; seen = n; }
+          beat();
+        });
+        xhr.addEventListener('load', function () { beat(); });
+      }
+      return send.apply(this, arguments);
+    };
+  })();
   function startProgressWatch() {
     beat();
     if (beatTimer) clearInterval(beatTimer);
