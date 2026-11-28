@@ -30,13 +30,23 @@
     vgabios: 'lib/vgabios.bin',
     kernel: 'images/vmlinuz',
     initrd: 'images/initrd.img',
-    diskUrl: 'images/disk.img',
+    diskUrl: 'images/disk.img.zst',
     diskSize: 384 * 1024 * 1024,
     chunk: 32 * 1024 * 1024,
     cmdline: 'console=tty0 console=ttyS0,115200 root=/dev/sda rw',
     vgaMem: 2 * 1024 * 1024
   };
-  var ASSET = (qs.get('assets') || '').replace(/\/+$/, '');
+  /* GitHub Pages 从国内访问只有 ~50 KB/s（实测），而内核 + initrd + 磁盘动辄几十 MB。
+     静态托管（*.github.io）默认把 images/ 交给一个 GitHub 加速镜像；本地 server.js 仍走同源，
+     想强制同源就加 ?assets=off，想换镜像就加 ?assets=<前缀>。 */
+  var MIRROR = 'https://gh-proxy.com/https://raw.githubusercontent.com/wdhdc/linux-in-html/main';
+  var ASSET = (function () {
+    var q = qs.get('assets');
+    if (q === 'off') return '';
+    if (q) return q.replace(/\/+$/, '');
+    if (location.protocol === 'file:') return '';
+    return /(^|\.)github\.io$/.test(location.hostname) ? MIRROR : '';
+  })();
   function A(p) { return ASSET ? ASSET + '/' + p : p; }
 
   var BLOCK = 256;            /* v86 block_cache 以 256 字节为一块 */
@@ -299,6 +309,10 @@
     uptime: function () { return t0 ? (Date.now() - t0) / 1000 : 0; },
     uptimeText: function () { return t0 ? Math.round((Date.now() - t0) / 1000) + ' 秒' : '—'; },
     bytes: function () { return bytesRx; },
+    diskStats: function () {
+      var st = bootState.disk && bootState.disk.stats;
+      return st ? { bytes: st.bytes, requests: st.requests, errors: st.errors } : null;
+    },
     setMuted: function (m) { try { if (emu && emu.speaker) emu.speaker.muted = m; } catch (e) {} },
     raw: function () { return emu; },
     isRunning: function () { try { return !!(emu && emu.is_running && emu.is_running()); } catch (e) { return false; } },
@@ -380,7 +394,10 @@
     var raw = global.fetch;
     if (typeof raw !== 'function') return;
     if (!/^https?:$/.test(location.protocol) || location.hostname === '') return;
-    var proxyUrl = '/dns-query';
+    /* 静态托管在子路径下（如 GitHub Pages 的 /linux-in-html/）时，/dns-query 必须按站内相对路径解析，
+       不能写死根路径，否则子路径下拿不到 /dns-query 时会多打一轮 404 再回落公网 DoH。 */
+    var siteBase = location.pathname.replace(/\/[^/]*$/, '');
+    var proxyUrl = siteBase ? siteBase + '/dns-query' : '/dns-query';
     global.fetch = function (input, init) {
       var isDohPost = typeof input === 'string' && /\/dns-query(\?|$)/.test(input) &&
         init && String(init.method || '').toUpperCase() === 'POST' && init.body;
@@ -435,6 +452,7 @@
     };
     var relay = relayForV86();
     if (relay) cfg.net_device = { type: 'virtio', relay_url: relay, id: 0 };
+    bootState.disk = cfg.hda;
     try {
       emu = new Ctor(cfg);
     } catch (e) {
@@ -442,15 +460,28 @@
       return;
     }
     wire(emu);
-    clearTimeout(bootState.watchdog);
-    bootState.watchdog = setTimeout(function () {
-      if (login.shell || bootState.finished) return;
-      retryEmu('30 秒内没有收到 guest 的串口输出');
-    }, 30000);
+    startProgressWatch();
     step(26, '虚拟机已启动，等待内核输出…');
+  }
+  /* 静态托管上内核与磁盘是按需下载的，慢网络里几十秒没有串口输出很正常。所以这里不看绝对耗时，
+     只看有没有进展：串口每吐一批字节、磁盘每读到一段数据都记一次心跳，连续 45 秒没心跳才判失败。 */
+  var lastBeat = 0, beatTimer = 0;
+  function beat() { lastBeat = Date.now(); }
+  function startProgressWatch() {
+    beat();
+    if (beatTimer) clearInterval(beatTimer);
+    beatTimer = setInterval(function () {
+      if (bootState.finished || bootErr) { clearInterval(beatTimer); beatTimer = 0; return; }
+      var idle = Math.round((Date.now() - lastBeat) / 1000);
+      if (idle > 45) {
+        clearInterval(beatTimer); beatTimer = 0;
+        retryEmu('45 秒没有任何进展（串口没有输出、磁盘也没有读取，可能是网络或资源问题）');
+      }
+    }, 2000);
   }
   function retryEmu(reason) {
     clearTimeout(bootState.watchdog);
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = 0; }
     try { if (emu && emu.destroy) emu.destroy(); } catch (e) {}
     emu = null;
     bootState.tries++;
@@ -500,6 +531,7 @@
 
   function wire(e) {
     e.add_listener('emulator-ready', function () {
+      beat();
       step(30, '虚拟机就绪，挂载磁盘增量…');
       attachOverlay();
       if (!bootState.ran) {
@@ -510,7 +542,12 @@
     e.add_listener('download-error', function (ev) {
       fail(new Error('资源加载失败：' + (ev && (ev.file_name || ev.url) || '未知文件') + '（检查 images/ 是否完整）'));
     });
+    /* 内核/initrd 走网络下载时也算「有进展」，否则慢链路上 45 秒没串口输出会被误判为挂死 */
+    e.add_listener('download-progress', function (ev) {
+      if (ev && ev.loaded) beat();
+    });
     e.add_listener('emulator-started', function () {
+      beat();
       step(40, '内核接管中…');
     });
     e.add_listener('emulator-stopped', function () {
@@ -532,7 +569,7 @@
     emit(chunk);
     analyzeSerial();
     if (bootTerm) bootTerm.bytes(chunk);
-    if (bootState.watchdog) { clearTimeout(bootState.watchdog); bootState.watchdog = null; }
+    beat();
   }
 
   function tail(n) { return serial.slice(-(n || 4000)); }
@@ -574,7 +611,7 @@
   function onShellReady() {
     if (bootState.shellCalled) return;
     bootState.shellCalled = true;
-    if (bootState.watchdog) { clearTimeout(bootState.watchdog); bootState.watchdog = null; }
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = 0; }
     step(94, '已登录 guest，准备宿主命令通道…');
     var done = function () {
       step(99, '完成');
@@ -597,7 +634,12 @@
       if (bootState.finished) { clearInterval(bootElapsedTimer2); bootElapsedTimer2 = null; return; }
       var secs = Math.round((((global.performance && performance.now()) || Date.now()) - t) / 1000);
       var ph = document.getElementById('boot-phase');
-      if (ph) ph.textContent = ph.textContent.replace(/\s*·?\s*已等待 \d+s$/, '') + ' · 已等待 ' + secs + 's';
+      if (ph) {
+        var st = bootState.disk && bootState.disk.stats;
+        var dl = (st && !bootState.finished) ? ' · 已下载 ' + (st.bytes / 1048576).toFixed(1) + ' MB' : '';
+        ph.textContent = ph.textContent.replace(/\s*·?\s*已等待 \d+s(\s*·\s*已下载 [\d.]+ MB)?$/, '') +
+          ' · 已等待 ' + secs + 's' + dl;
+      }
       var log = document.getElementById('boot-log');
       var term = document.getElementById('bl-term');
       if (log && log.classList.contains('live') && term && !term.textContent.trim()) {
@@ -786,7 +828,7 @@
     if (!box) return;
     box.textContent = '检查中…';
     var rows = [];
-    var urls = [CFG.kernel, CFG.initrd, 'images/disk-0-' + CFG.chunk + '.img', CFG.wasm, CFG.bios, 'lib/v86.js', 'assets/js/boot.js', 'assets/js/apps.js'];
+    var urls = [CFG.kernel, CFG.initrd, 'images/disk-0-' + CFG.chunk + '.img.zst', CFG.wasm, CFG.bios, 'lib/v86.js', 'assets/js/boot.js', 'assets/js/apps.js'];
     var chain = Promise.resolve();
     urls.forEach(function (u) {
       chain = chain.then(function () {
@@ -873,7 +915,7 @@
       return Promise.all([
         fetch(A(CFG.kernel), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('内核 HTTP ' + r.status); }),
         fetch(A(CFG.initrd), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('initrd HTTP ' + r.status); }),
-        fetch(A('images/disk-0-' + CFG.chunk + '.img'), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('磁盘分块 HTTP ' + r.status); })
+        fetch(A('images/disk-0-' + CFG.chunk + '.img.zst'), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('磁盘分块 HTTP ' + r.status); })
       ]);
     }).then(function () {
       step(15, '加载引擎…');
@@ -893,11 +935,6 @@
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') flushOverlay();
     });
-    setTimeout(function () {
-      if (!login.shell && !bootState.finished && !bootErr) {
-        fail(new Error('90 秒内没有完成登录（检查控制台串口日志，或点诊断看资源加载情况）'));
-      }
-    }, 90000);
   }
 
   global.LihBoot = {

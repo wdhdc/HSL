@@ -102,7 +102,7 @@ assets/js/anim.js       界面动效
 assets/icons/           图标 sprite 与 logo
 server.js               静态服务 + Range 分块 + WISP 中继（自写，零框架）
 lib/                    v86 引擎、SeaBIOS / SeaVGABIOS
-images/                 vmlinuz、initrd、384 MB 磁盘分块
+images/                 vmlinuz、initrd、384 MB 磁盘分块（zstd 压缩，按需读取）
 licenses/               许可证全文（GPL-3.0 等）
 ```
 
@@ -119,9 +119,11 @@ licenses/               许可证全文（GPL-3.0 等）
 ## 国内网络（慢的时候这样绕）
 
 - 页面本体（v86、BIOS、前端、图标）全部本地自带，不依赖任何 CDN。
-- 唯一的大流量是从托管站拉 384 MB 磁盘分块。慢的话用镜像前缀打开：
-  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages/images`
+- 磁盘分块用 zstd 压过（`images/*.img.zst`，384 MB 盘压到约 100 MB），v86 原生支持边下边解。
+- 托管在 `*.github.io` 时，`images/` 默认走 GitHub 反代（`https://gh-proxy.com/…`），因为 github.io 国内实测只有 50 KB/s 左右，直接拉会卡在「等待内核输出」。想强制同源加 `?assets=off`，想换反代加 `?assets=<前缀>`：
+  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages`
   （把 `ghproxy.net` 换成手头可用的 GitHub 反代即可，路径部分保持不变。）
+- 慢链路上不再按「30 秒 / 90 秒」硬判失败，改成看进展：串口字节、磁盘读取、内核下载任一有进展就续命，连续 45 秒没动静才报错。
 - WISP 中继是 WebSocket 长连接，Pages 上必须填公网可访问的 `wss://…/wisp/`；可以在小 VPS 上跑 `node server.js`，前面套 Nginx 反代并开 TLS。
 
 ## 许可与署名
