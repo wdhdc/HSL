@@ -32,7 +32,10 @@
     initrd: 'images/initrd.img',
     diskUrl: 'images/disk.img.zst',
     diskSize: 384 * 1024 * 1024,
-    chunk: 32 * 1024 * 1024,
+    /* 分片不要放大：guest 的 libata 对单条 READ DMA 有 30 秒超时，分片越大、慢网络上一次
+       拉不完就越容易把客户机的 IDE 控制器拖超时（实测 32 MB 分片在 Pages 上直接 ata1 timeout）。
+       2 MB 的 zstd 分片约 0.3~1 MB，最慢的链路也能在几秒内回完。 */
+    chunk: 2 * 1024 * 1024,
     cmdline: 'console=tty0 console=ttyS0,115200 root=/dev/sda rw',
     vgaMem: 2 * 1024 * 1024
   };
@@ -55,7 +58,7 @@
   var serial = '', listeners = [], bytesRx = 0, t0 = 0, kernelVer = '', emu = null;
   var pending = [], dec = new TextDecoder('utf-8');
   var bootErr = null, readyResolve, readyPromise = new Promise(function (r) { readyResolve = r; });
-  var bootState = { finished: false, touched: false, tries: 0, man: null, watchdog: null, logReady: false };
+  var bootState = { finished: false, touched: false, tries: 0, man: null, watchdog: null, logReady: false, disk: null, dlBytes: 0, dlFiles: Object.create(null) };
   var login = { sent: false, pwSent: false, tries: 0, at: 0, shell: false };
   var net = { relay: '', guest: 'idle', label: '未连接' };
 
@@ -309,10 +312,7 @@
     uptime: function () { return t0 ? (Date.now() - t0) / 1000 : 0; },
     uptimeText: function () { return t0 ? Math.round((Date.now() - t0) / 1000) + ' 秒' : '—'; },
     bytes: function () { return bytesRx; },
-    diskStats: function () {
-      var st = bootState.disk && bootState.disk.stats;
-      return st ? { bytes: st.bytes, requests: st.requests, errors: st.errors } : null;
-    },
+    diskStats: function () { return { bytes: bootState.dlBytes }; },
     setMuted: function (m) { try { if (emu && emu.speaker) emu.speaker.muted = m; } catch (e) {} },
     raw: function () { return emu; },
     isRunning: function () { try { return !!(emu && emu.is_running && emu.is_running()); } catch (e) { return false; } },
@@ -452,7 +452,6 @@
     };
     var relay = relayForV86();
     if (relay) cfg.net_device = { type: 'virtio', relay_url: relay, id: 0 };
-    bootState.disk = cfg.hda;
     try {
       emu = new Ctor(cfg);
     } catch (e) {
@@ -542,9 +541,14 @@
     e.add_listener('download-error', function (ev) {
       fail(new Error('资源加载失败：' + (ev && (ev.file_name || ev.url) || '未知文件') + '（检查 images/ 是否完整）'));
     });
-    /* 内核/initrd 走网络下载时也算「有进展」，否则慢链路上 45 秒没串口输出会被误判为挂死 */
+    /* 内核/initrd/磁盘分片正在下载也算「有进展」，否则慢链路上 45 秒没串口输出会被误判为挂死；
+       顺带把下载量累计起来，引导界面可以显示「已下载 X MB」。 */
     e.add_listener('download-progress', function (ev) {
-      if (ev && ev.loaded) beat();
+      if (!ev || !ev.loaded) return;
+      var key = String(ev.file_index);
+      var prev = bootState.dlFiles[key] || 0;
+      if (ev.loaded > prev) { bootState.dlBytes += ev.loaded - prev; bootState.dlFiles[key] = ev.loaded; }
+      beat();
     });
     e.add_listener('emulator-started', function () {
       beat();
@@ -635,8 +639,8 @@
       var secs = Math.round((((global.performance && performance.now()) || Date.now()) - t) / 1000);
       var ph = document.getElementById('boot-phase');
       if (ph) {
-        var st = bootState.disk && bootState.disk.stats;
-        var dl = (st && !bootState.finished) ? ' · 已下载 ' + (st.bytes / 1048576).toFixed(1) + ' MB' : '';
+        var dlMB = bootState.dlBytes / 1048576;
+        var dl = (!bootState.finished && dlMB > 0.5) ? ' · 已下载 ' + dlMB.toFixed(1) + ' MB' : '';
         ph.textContent = ph.textContent.replace(/\s*·?\s*已等待 \d+s(\s*·\s*已下载 [\d.]+ MB)?$/, '') +
           ' · 已等待 ' + secs + 's' + dl;
       }
