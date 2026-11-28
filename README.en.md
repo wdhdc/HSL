@@ -106,10 +106,11 @@ licenses/               full license texts (GPL-3.0 …)
 ## Slow networks (China)
 
 - Every front-end asset (v86, BIOS, UI, icons) is bundled locally; no CDN is required.
-- Disk parts are zstd-compressed (`images/*.img.zst`, 384 MB disk → ~100 MB); v86 decompresses them on the fly.
+- Disk parts are zstd-compressed (`images/*.img.zst`: 384 MB disk cut into 2 MB parts, ~100 MB total); v86 decompresses them on the fly, and a boot only pulls the 35–40 MB it touches.
+- Parts are deliberately small: the guest's libata driver has a 30 s timeout per `READ DMA`, so a part that cannot finish downloading in time takes the IDE controller down (`ata1: lost interrupt`) and the boot hangs — exactly what 32 MB parts did on Pages.
 - On `*.github.io`, `images/` is fetched through a GitHub reverse proxy by default (`https://gh-proxy.com/…`): github.io measures ~50 KB/s from China, which stalls the boot at "waiting for kernel output". Add `?assets=off` to force same-origin, or `?assets=<prefix>` for another mirror:
   `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages`
-- Fixed 30 s / 90 s boot timeouts are gone: any progress (serial bytes, disk reads, kernel download) keeps the boot alive; only 45 s of total silence fails.
+- Fixed 30 s / 90 s boot timeouts are gone: any progress (serial bytes, disk part downloads, kernel download) keeps the boot alive; only 45 s of total silence fails, and the boot screen shows the megabytes downloaded. On a 150 KB/s link the desktop arrives in about 4–5 minutes; on a 1 MB/s mirror, about a minute.
 - WISP is a long-lived WebSocket; on Pages you must provide a public `wss://…/wisp/`. Run `server.js` behind Nginx + TLS on a small VPS if needed.
 
 ## Licensing and attribution
