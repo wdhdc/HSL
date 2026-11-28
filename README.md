@@ -8,7 +8,7 @@
 外面那层桌面（顶栏、Dock、窗口、各个应用）是网页自己画的，运行在宿主侧，不依赖客户机里的 X11。
 
 - 模拟器：v86（x86 → WebAssembly JIT，画面渲染在 `<canvas>`）
-- 客户机：Debian 12 bookworm i386，内核 6.1.0-50-686，sysvinit + udev + apt
+- 客户机：默认 Debian 12 bookworm i386，内核 6.1.0-50-686，sysvinit + udev + apt；启动前也可切换到 Alpine / Arch（需自备 i386 镜像）
 - 网络：WISP over WebSocket（由本项目自带的 `server.js` 转发成真实 TCP）
 - 磁盘：384 MB ext4 整盘镜像，改动写进浏览器 IndexedDB，刷新后接着用
 - 桌面：原生 HTML / CSS / JS，零框架、零外部 CDN，离线可用
@@ -16,25 +16,29 @@
 ## 快速开始
 
 ```bash
-cd linux-in-html
+cd HSL
 npm install          # 只有一个依赖 ws，首次运行需要
 node server.js       # 默认 http://127.0.0.1:8080/
 ```
 
 Windows 直接双击 `start.bat`，macOS / Linux 执行 `./start.sh`，两者都会自动补装依赖。
 
-打开 <http://127.0.0.1:8080/> 后会自己开机、自己在串口上用 `root/root` 登录、自己配好 guest 网络，等引导动画结束就进桌面，不需要点任何按钮。
+打开 <http://127.0.0.1:8080/> 后会先出现「选择发行版」卡片：默认使用内置的 Debian 12 镜像，也可以切到 Alpine / Arch，填入自己的 i386 内核、initrd、磁盘镜像地址。选完点「启动」，之后自动开机、自动登录、自动配好 guest 网络，引导结束就进桌面。
 
 > 不要用 `file://` 直接打开 `index.html`：浏览器不允许本地文件读 wasm 和磁盘镜像，页面会提示改用 `node server.js`。
 
 ## 桌面与内置应用
 
 - 顶栏：活动（应用总览）、当前窗口名、时钟、内核版本、主题、网络、扬声器、电源菜单。
-- Dock：终端、文件、文本编辑器、相机、图库、计算器、设置、虚拟机屏幕、已上传文件、关于与许可、帮助等，点图标开窗或切回。
+- Dock：终端、文件、文本编辑器、软件包管理器、设置、虚拟机屏幕、已上传文件、关于与许可、帮助等，点图标开窗或切回。
 - 窗口可以拖动、最小化、最大化、关闭；`Alt`+`Tab` 切换窗口，`Ctrl`+`Alt`+`←`/`→` 切换两个工作区。
 - 窄屏（手机）上 Dock 变成底部横排，窗口自适应，触控目标放大。
 - 首次打开会出现三步向导（主机名、时区、主题），可直接跳过；之后在「设置」里还能改，也能重新调出向导。
 - 「文件」可以把本机文件通过串口注入客户机；上传 `.deb` 会走真实的 `dpkg -i`，再从包里解析 `.desktop` 在 Dock 生成图标，点图标就在客户机里启动程序。
+- 「设置 → 系统配置」提供 14 个常用运维指令（换源、加用户、改 root 密码、主机名、时区、DNS、SSH、CA 证书、键盘布局、磁盘占用、已装包、清缓存、升级、修复包管理器），点一下就在客户机里执行，输出实时回显。
+- 「设置 → 桌面设置」提供控制台、TUI 工具集、TWM、LXDE 四种桌面方案，每种都附一份可查看、可复制的 `.sh` 脚本，脚本按发行版自动选 `apt` / `apk` / `pacman`。
+- 「设置 → 存储与磁盘」可以把整块虚拟磁盘的改动导出成 `.lihdisk` 文件（换浏览器、换设备时带走），也能再导入回来；导入前会校验块大小和越界块。
+- 虚拟机屏幕窗口自带 Ctrl+Alt+Del、Ctrl+Alt+F1/F7、Alt+Tab 按钮，以及「全网页」「全屏」两种放大方式。
 
 完整的功能说明、快捷键和常见问题在独立页面 [`usage.html`](usage.html)（不占 CPU、不启动虚拟机，可以单独收藏）。
 
@@ -74,7 +78,7 @@ curl -sS http://example.com -o /dev/null -w '%{http_code}\n'   # 期望 200
 apt-get update
 ```
 
-镜像里没有 CA 证书，`https://` 需要先 `apt-get install -y ca-certificates`；HTTP 和 apt 不受影响。apt 源默认指向阿里云，改 `/etc/apt/sources.list.d/debian.sources` 里的域名即可换源。
+镜像里原本没有 CA 证书，「修复包管理器」会顺带装 `ca-certificates`；在那之前 `https://` 会报证书错误，HTTP 与 apt 不受影响。apt 源默认指向阿里云，用「系统配置 → 换软件源」或直接改 `/etc/apt/sources.list.d/debian.sources` 里的域名即可。
 
 **GitHub Pages 等静态托管**：没有 Node 进程，也就没有 `/wisp/`。这时需要在顶栏网络菜单里填一个公网可达的 `wss://你的中继/wisp/` 再重连，或者用 `?wisp=…` 参数打开。虚拟机能照常开机，没填中继时客户机没有外网。
 
@@ -86,6 +90,8 @@ apt-get update
 
 每个浏览器一份，互不相通；换浏览器、换设备、开无痕窗口看到的都是另一份。想回到出厂状态，用电源菜单里的「清除磁盘改动」。
 
+想换设备继续用同一块盘：电源菜单「导出磁盘改动…」会把有改动的块打包成 `.lihdisk`（JSON，256 字节一块、base64 编码）；在另一台机器上用「导入磁盘改动…」选回这个文件即可。导入会先校验块大小、块号是否越界，然后清空当前改动再写入并重新加载虚拟机。
+
 ## 目录
 
 ```
@@ -94,7 +100,12 @@ usage.html              使用说明（独立静态页，不启动虚拟机）
 assets/css/desktop.css  桌面、顶栏、Dock、窗口、各应用样式
 assets/js/term.js       终端渲染器（ttyS0）
 assets/js/wm.js         窗口管理器、工作区、顶栏
-assets/js/apps.js       终端 / 文件 / 编辑器 / 相机 / 图库 / 计算器 / 设置等
+assets/js/apps.js       终端 / 文件 / 编辑器 / 软件包管理器 / 设置等
+assets/js/distro.js     发行版配置层：包管理命令、镜像源、脚本生成、后台任务执行
+assets/js/desktop.js    虚拟机屏幕工具栏、全网页 / 全屏
+assets/js/setup.js      发行版选择器、设置分区、软件包管理器、页面快捷键
+assets/css/hsl-extras.css 弹窗配色、设置侧栏、包管理器、选择器等补充样式
+assets/desktop/         桌面方案脚本（console / tui / twm / lxde / start-gui）
 assets/js/extras.js     首启向导、串口注入、附加应用
 assets/js/bridge.js     v86 / WISP / IndexedDB 桥接
 assets/js/boot.js       引导流程、串口自动登录、guest 网络配置
@@ -110,10 +121,11 @@ licenses/               许可证全文（GPL-3.0 等）
 
 - 单核、无 KVM，性能大致相当于 2000 年代初的机器；进桌面 25–40 秒，`apt install` 要有耐心。
 - 客户机网卡在 v86 里叫 `enp0s10`，镜像自带的 `/etc/network/interfaces` 写的是 `eth0`，所以配网走上面的静态配置而不是 `ifup`。
-- 镜像不带 CA 证书，`https://` 先 `apt-get install -y ca-certificates`。
+- 内置镜像为压缩体积删过部分文件，dpkg 里留有半配置状态（`less`、`perl` 等）。装包前先跑一次「设置 → 系统配置 → 修复包管理器」；修复会重新安装 perl 组件、补 `less`、清掉重复 apt 源，耗时几分钟。修复没完成前，`apt install` 会报 `Unmet dependencies`。
 - 域名解析（53 端口）由 v86 交给浏览器，页面转给 `server.js` 的 `/dns-query` 用 UDP 代问；`server.js` 不在或不通时回落到公网 DoH（`cloudflare-dns.com`），后者被网络挡住时客户机会报 `Could not resolve host`，而 TCP 中继本身仍然是通的（用 IP 直连可验证）。
 - 串口是慢通道，往里注入的文件几十 KB 级别最稳；只有一块 384 MB 盘，装大包前先 `df -h`。
-- 没有 GPU 加速、没有声卡直通；想在客户机里装 `xorg` 可以，但不会快。
+- 没有 GPU 加速、没有声卡直通；内置 384 MB 盘装完系统只剩约 100 MB，装不下完整 X11 / LXDE（脚本会先检查空间并拒绝），TWM 精简方案也要先完成 apt 修复。
+- Alpine / Arch 方案需要你自备 32 位（i386 / x86）内核、initrd 和磁盘镜像；v86 不能跑 64 位系统，仓库不自带这两个发行版的镜像。
 - 内存不足时页面会按 320 / 256 / 192 / 128 MB 依次重试启动，太小就起不来。
 
 ## 国内网络（慢的时候这样绕）
@@ -122,7 +134,7 @@ licenses/               许可证全文（GPL-3.0 等）
 - 磁盘分块用 zstd 压过（`images/*.img.zst`，384 MB 盘切成 2 MB 一片、压完约 100 MB），v86 原生支持边下边解，开机只按需拉几十片（实测 35–40 MB）。
 - 分片刻意做小：客户机是 libata 驱动，单条 `READ DMA` 有 30 秒超时，分片一大、慢链路上一次拉不完就会把 IDE 控制器拖到 `ata1: lost interrupt` 然后卡死（32 MB 分片在 Pages 上就是这么挂的）。
 - 托管在 `*.github.io` 时，`images/` 默认走 GitHub 反代（`https://gh-proxy.com/…`），因为 github.io 国内实测只有 50 KB/s 左右，直接拉会卡在「等待内核输出」。想强制同源加 `?assets=off`，想换反代加 `?assets=<前缀>`：
-  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages`
+  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/HSL/gh-pages`
   （把 `ghproxy.net` 换成手头可用的 GitHub 反代即可，路径部分保持不变。）
 - 慢链路上不再按「30 秒 / 90 秒」硬判失败，改成看进展：串口字节、磁盘分片下载、内核下载任一有进展就续命，连续 45 秒没动静才报错；引导界面会显示「已下载 X MB」。150 KB/s 的链路上整机进桌面约 4–5 分钟，1 MB/s 的反代上约 1 分钟。
 - WISP 中继是 WebSocket 长连接，Pages 上必须填公网可访问的 `wss://…/wisp/`；可以在小 VPS 上跑 `node server.js`，前面套 Nginx 反代并开 TLS。
