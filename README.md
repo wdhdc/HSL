@@ -119,11 +119,12 @@ licenses/               许可证全文（GPL-3.0 等）
 ## 国内网络（慢的时候这样绕）
 
 - 页面本体（v86、BIOS、前端、图标）全部本地自带，不依赖任何 CDN。
-- 磁盘分块用 zstd 压过（`images/*.img.zst`，384 MB 盘压到约 100 MB），v86 原生支持边下边解。
+- 磁盘分块用 zstd 压过（`images/*.img.zst`，384 MB 盘切成 2 MB 一片、压完约 100 MB），v86 原生支持边下边解，开机只按需拉几十片（实测 35–40 MB）。
+- 分片刻意做小：客户机是 libata 驱动，单条 `READ DMA` 有 30 秒超时，分片一大、慢链路上一次拉不完就会把 IDE 控制器拖到 `ata1: lost interrupt` 然后卡死（32 MB 分片在 Pages 上就是这么挂的）。
 - 托管在 `*.github.io` 时，`images/` 默认走 GitHub 反代（`https://gh-proxy.com/…`），因为 github.io 国内实测只有 50 KB/s 左右，直接拉会卡在「等待内核输出」。想强制同源加 `?assets=off`，想换反代加 `?assets=<前缀>`：
   `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages`
   （把 `ghproxy.net` 换成手头可用的 GitHub 反代即可，路径部分保持不变。）
-- 慢链路上不再按「30 秒 / 90 秒」硬判失败，改成看进展：串口字节、磁盘读取、内核下载任一有进展就续命，连续 45 秒没动静才报错。
+- 慢链路上不再按「30 秒 / 90 秒」硬判失败，改成看进展：串口字节、磁盘分片下载、内核下载任一有进展就续命，连续 45 秒没动静才报错；引导界面会显示「已下载 X MB」。150 KB/s 的链路上整机进桌面约 4–5 分钟，1 MB/s 的反代上约 1 分钟。
 - WISP 中继是 WebSocket 长连接，Pages 上必须填公网可访问的 `wss://…/wisp/`；可以在小 VPS 上跑 `node server.js`，前面套 Nginx 反代并开 TLS。
 
 ## 许可与署名
