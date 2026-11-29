@@ -648,9 +648,9 @@
           info.textContent = '磁盘增量：已记录 ' + di.blocks + ' 块（' + (di.blocks * 256 / 1024).toFixed(0) + ' KB，存浏览器 IndexedDB）';
         }
         var r1 = row('磁盘改动');
-        var b1 = el('button', 'tbtn', '清除并重载');
+        var b1 = el('button', 'tbtn', '重置虚拟机');
         b1.onclick = function () {
-          if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+          if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
           if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
         };
         r1.appendChild(b1);
@@ -751,10 +751,10 @@
         var r3 = row('磁盘增量');
         var di = global.LihVM && global.LihVM.diskInfo ? global.LihVM.diskInfo() : { blocks: 0 };
         p.appendChild(el('p', 'tiny', '已记录 ' + di.blocks + ' 块磁盘改动（IndexedDB，刷新后继续）。'));
-        var r4 = row('清除磁盘改动');
-        var cb = el('button', 'tbtn', '清除并重载');
+        var r4 = row('重置虚拟机');
+        var cb = el('button', 'tbtn', '重置虚拟机');
         cb.onclick = function () {
-          if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+          if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
           if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
         };
         r4.appendChild(cb);
