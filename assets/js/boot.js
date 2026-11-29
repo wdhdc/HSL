@@ -60,7 +60,9 @@
     var d = global.LihDistro ? LihDistro.current() : null;
     if (!d || d.builtin) return DB_NAME;
     var im = LihDistro.image(d.id) || {};
-    var s = [im.mode, im.url, im.kernel, im.initrd, im.disk].join('|');
+    var L = im.local || {};
+    var s = [im.mode, im.url, im.kernel, im.initrd, im.disk, im.sizeMB,
+      Object.keys(L).filter(function (k) { return L[k]; }).sort().join('+')].join('|');
     var h = 0;
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return DB_NAME + ':' + d.id + ':' + h.toString(36);
@@ -598,15 +600,29 @@
 
     var relay = relayForV86();
     if (relay) cfg.net_device = { type: 'virtio', relay_url: relay, id: 0 };
-    try {
-      emu = new Ctor(cfg);
-    } catch (e) {
-      retryEmu('虚拟机创建失败：' + ((e && e.message) || e));
+
+    var finishStart = function () {
+      wire(emu);
+      startProgressWatch();
+      step(26, '虚拟机已启动，等待内核输出…');
+    };
+    var create = function (conf) {
+      try { emu = new Ctor(conf); } catch (e) { retryEmu('虚拟机创建失败：' + ((e && e.message) || e)); return false; }
+      return true;
+    };
+
+    /* 本地导入的镜像存在 IndexedDB 里，启动前要读出来换成 blob: URL（blob 支持 Range，磁盘仍按需读） */
+    if (global.LihLocal && LihLocal.needs(cfg)) {
+      step(24, '读取本地镜像文件…');
+      LihLocal.materialize(cfg).then(function (conf) {
+        if (create(conf)) finishStart();
+      }).catch(function (e) {
+        fail(new Error('本地镜像读取失败：' + ((e && e.message) || e)));
+      });
       return;
     }
-    wire(emu);
-    startProgressWatch();
-    step(26, '虚拟机已启动，等待内核输出…');
+
+    if (create(cfg)) finishStart();
   }
   /* 静态托管上内核与磁盘是按需下载的，慢网络里几十秒没有串口输出很正常。所以这里不看绝对耗时，
      只看有没有进展：串口每吐一批字节、磁盘每读到一段数据都记一次心跳，连续 45 秒没心跳才判失败。 */

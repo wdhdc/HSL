@@ -129,6 +129,20 @@
       modeRow.appendChild(sel);
       detail.appendChild(modeRow);
 
+      /* 本地文件：直接选本机镜像，Blob 存 IndexedDB，不上传 */
+      var local = Object.assign({}, img.local || {});
+      var localBytes = Object.assign({}, img.localBytes || {});
+      var ROLES = {
+        kernel: [['kernel', '内核 bzImage', ''], ['initrd', 'initrd（可选）', ''], ['disk', '磁盘镜像', '']],
+        disk: [['disk', '可引导磁盘镜像', '']],
+        iso: [['iso', 'ISO 光盘镜像', '']],
+      };
+      var localBox = el('div', 'osc-local');
+      localBox.appendChild(el('div', 'osc-hint', '本地文件：直接从这台机器选，存进浏览器 IndexedDB（不上传）。同一项既填 URL 又选了文件时，本地文件优先。'));
+      var localRows = el('div', 'osc-urls');
+      localBox.appendChild(localRows);
+      detail.appendChild(localBox);
+
       var urls = el('div', 'osc-urls');
       detail.appendChild(urls);
 
@@ -159,9 +173,64 @@
         addField('cmdline', '内核命令行（可留空用默认）', img.cmdline || d.boot.cmdline, d.boot.cmdline);
         addField('user', 'console 登录用户', img.user || d.login.user, 'root');
         addField('password', '登录密码（Alpine root 常为空）', 'password' in img ? img.password : d.login.password, '');
+        renderLocal();
       }
       sel.addEventListener('change', function () { rebuild(); save(); });
       rebuild();
+
+      function renderLocal() {
+        localRows.textContent = '';
+        (ROLES[sel.value] || []).forEach(function (role) {
+          var row = el('div', 'osc-field');
+          row.appendChild(el('span', '', role[1]));
+          var box = el('div', 'osc-file');
+          var name = el('span', 'osc-fname', local[role[0]] ? '读取中…' : '未选择');
+          var pick = el('button', 'tbtn', '选择文件…');
+          var clr = el('button', 'tbtn', '清除');
+          pick.type = 'button'; clr.type = 'button';
+          clr.disabled = !local[role[0]];
+          box.appendChild(name); box.appendChild(pick); box.appendChild(clr);
+          row.appendChild(box);
+          localRows.appendChild(row);
+
+          if (local[role[0]] && global.LihLocal) {
+            LihLocal.meta(d.id, role[0]).then(function (m) {
+              if (m) name.textContent = m.name + ' · ' + LihLocal.fmt(m.size);
+              else name.textContent = '文件丢失，请重选';
+            });
+          }
+
+          pick.addEventListener('click', function () {
+            if (!global.LihLocal) { err.textContent = '当前浏览器不支持本地镜像（IndexedDB 不可用）'; return; }
+            LihLocal.pick('').then(function (f) {
+              if (!f) return;
+              if (role[0] === 'disk' || role[0] === 'iso') {
+                var bad = LihLocal.validate(f);
+                if (bad) { err.textContent = role[1] + '：' + bad; return; }
+              }
+              LihLocal.put(d.id, role[0], f).then(function (m) {
+                local[role[0]] = true;
+                localBytes[role[0]] = f.size || 0;
+                name.textContent = m.name + ' · ' + LihLocal.fmt(m.size);
+                clr.disabled = false;
+                err.textContent = '';
+                save();
+              }).catch(function (e) { err.textContent = '保存失败：' + ((e && e.message) || e); });
+            });
+          });
+
+          clr.addEventListener('click', function () {
+            if (!global.LihLocal) return;
+            LihLocal.del(d.id, role[0]).then(function () {
+              delete local[role[0]];
+              delete localBytes[role[0]];
+              name.textContent = '未选择';
+              clr.disabled = true;
+              save();
+            });
+          });
+        });
+      }
 
       var hint = el('div', 'osc-hint',
         '镜像放在任意可跨域访问的地址（GitHub Release / 对象存储 / 自建 HTTP）。' +
@@ -176,6 +245,13 @@
           password: (inputs.password ? inputs.password.value : ''),
           asksPassword: true,
         };
+        var loc = {};
+        Object.keys(local).forEach(function (k) { if (local[k]) loc[k] = true; });
+        if (Object.keys(loc).length) {
+          cfg.local = loc;
+          cfg.localBytes = {};
+          Object.keys(localBytes).forEach(function (k) { if (local[k]) cfg.localBytes[k] = localBytes[k]; });
+        }
         if (sel.value === 'kernel') {
           cfg.kernel = inputs.kernel && inputs.kernel.value.trim();
           cfg.initrd = inputs.initrd && inputs.initrd.value.trim();
@@ -203,7 +279,7 @@
       var d = D.byId(chosen);
       if (detail._save) detail._save();
       if (!D.hasImage(chosen)) {
-        err.textContent = d.name + ' 还需要一个可访问的镜像地址（' + (d.name === 'Arch Linux 32' ? 'archlinux32 i686' : 'i386/x86') + '）';
+        err.textContent = d.name + ' 还缺镜像：请填一个可跨域访问的地址，或直接用本地文件（' + (d.name === 'Arch Linux 32' ? 'archlinux32 i686' : 'i386/x86') + '）';
         return;
       }
       commit(chosen);

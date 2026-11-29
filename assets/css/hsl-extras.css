@@ -164,3 +164,10 @@ html[data-theme="light"] .wiz-steps i.on{background:#e95420}
   .osc-err{max-width:100%}
   #screen-fullpage .sf-title{display:none}
 }
+
+/* ---------- 本地镜像导入 ---------- */
+.osc-local{display:grid;gap:8px;border:1px dashed rgba(255,255,255,.14);border-radius:9px;padding:10px 12px;background:rgba(255,255,255,.02)}
+.osc-file{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.osc-fname{font-size:11.5px;color:#9fb0c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.osc-file .tbtn{padding:3px 9px;font-size:11.5px}
+.osc-file .tbtn[disabled]{opacity:.45;cursor:default}

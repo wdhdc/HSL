@@ -97,6 +97,14 @@
       note: '仓库自带完整镜像，开箱即用。',
     },
     {
+      id: 'custom', name: '自定义镜像', sub: '本地文件 / 直链 · 自备 i386 内核与磁盘',
+      family: 'debian', builtin: false, badge: '导入',
+      login: { user: 'root', password: 'root', asksPassword: true },
+      prompt: /#\s*$/,
+      boot: { mode: 'kernel', sizeMB: 1024, parts: false, cmdline: 'console=tty0 console=ttyS0,115200 root=/dev/sda rw' },
+      note: '把本机的 bzImage / initrd / 磁盘镜像选进来，或填可跨域的直链。文件只存在这个浏览器里，不会上传。',
+    },
+    {
       id: 'alpine', name: 'Alpine Linux', sub: 'x86 (i386) · apk · 需自备镜像',
       family: 'alpine', builtin: false, badge: '需镜像',
       login: { user: 'root', password: '', asksPassword: false },
@@ -140,9 +148,14 @@
     var d = byId(id);
     if (d.builtin) return true;
     var im = image(id);
-    if (!im || !im.url) return false;
-    if (im.mode === 'kernel') return !!(im.kernel && im.initrd && im.disk);
-    return true;
+    if (!im) return false;
+    var L = im.local || {};
+    var has = function (role, url) { return !!(L[role] || url); };
+    var mode = im.mode || d.boot.mode;
+    if (mode === 'iso') return has('iso', im.url);
+    if (mode === 'disk') return has('disk', im.url);
+    /* 内核模式：bzImage + 磁盘必需，initrd 可选（initramfs 编进内核或根文件系统直挂都能跑） */
+    return has('kernel', im.kernel) && has('disk', im.disk || im.url);
   }
 
   /* ------------------------------ 引导参数 ------------------------------ */
@@ -163,21 +176,40 @@
       cfg.hda = { url: src(b.disk), size: b.sizeMB * 1048576, async: true, use_parts: true, fixed_chunk_size: b.chunkMB * 1048576 };
       return cfg;
     }
-    if (!im || !im.url) return null;
+    if (!im) return null;
+    /* 本地文件用 local://<distro>:<role> 占位，boot.js 在启动前换成 blob: URL */
+    var L = im.local || {};
+    var u = function (role, url) {
+      if (L[role]) return 'local://' + d.id + ':' + role;
+      return url ? src(url) : null;
+    };
+    var MB = 1048576;
+    /* 本地选进来的磁盘用真实字节数，避免用户填的 MB 和文件对不上把最后一块读越界 */
+    var sizeOf = function (role) {
+      var b = (im.localBytes && im.localBytes[role]) || 0;
+      return b || (im.sizeMB || 512) * MB;
+    };
 
     if (mode === 'iso') {
-      cfg.cdrom = { url: im.url };
-      if (im.diskUrl) cfg.hda = { url: im.diskUrl, size: (im.sizeMB || 512) * 1048576, async: true };
+      var iso = u('iso', im.url);
+      if (!iso) return null;
+      cfg.cdrom = { url: iso };
+      if (im.diskUrl) cfg.hda = { url: src(im.diskUrl), size: (im.sizeMB || 512) * MB, async: true };
       return cfg;
     }
     if (mode === 'disk') {
-      cfg.hda = { url: im.url, size: (im.sizeMB || 512) * 1048576, async: true };
+      var disk = u('disk', im.url);
+      if (!disk) return null;
+      cfg.hda = { url: disk, size: sizeOf('disk'), async: true, use_parts: !!im.parts };
       return cfg;
     }
-    if (!im.kernel || !im.initrd || !im.disk) return null;
-    cfg.bzimage = im.kernel;
-    cfg.initrd = im.initrd;
-    cfg.hda = { url: im.disk, size: (im.sizeMB || 512) * 1048576, async: true, use_parts: !!im.parts };
+    var kern = u('kernel', im.kernel);
+    var hdd = u('disk', im.disk || im.url);
+    if (!kern || !hdd) return null;
+    cfg.bzimage = kern;
+    var ini = u('initrd', im.initrd);
+    if (ini) cfg.initrd = ini;
+    cfg.hda = { url: hdd, size: sizeOf('disk'), async: true, use_parts: !!im.parts };
     return cfg;
   }
 
