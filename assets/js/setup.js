@@ -586,9 +586,9 @@
     file.addEventListener('change', function () { if (file.files[0]) importDisk(file.files[0], impState); });
 
     var row3 = el('div', 'set-row');
-    row3.appendChild(el('span', '', '回到出厂镜像'));
-    row3.appendChild(btn('清除磁盘改动', '', function () {
-      if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+    row3.appendChild(el('span', '', '重置虚拟机'));
+    row3.appendChild(btn('清空全部本地数据', '', function () {
+      if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
       if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
     }));
     pane.appendChild(row3);

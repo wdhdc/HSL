@@ -168,16 +168,65 @@
     console.info('[lih] 磁盘增量已挂载：' + overlay.size + ' 块');
     return true;
   }
-  function clearDisk() {
-    return openDB().then(function (db) {
-      return new Promise(function (resolve) {
-        var tx = db.transaction('blocks', 'readwrite');
-        tx.objectStore('blocks').clear();
-        tx.oncomplete = resolve; tx.onerror = resolve; tx.onabort = resolve;
+  /* 清掉本站的全部本地数据：localStorage、sessionStorage、Cookie、IndexedDB
+     （磁盘增量 / 上传缓存 / 各种应用数据）、CacheStorage、Service Worker。 */
+  function clearAllSiteData() {
+    try { localStorage.clear(); } catch (e) {}
+    try { sessionStorage.clear(); } catch (e) {}
+
+    try {
+      var dir = location.pathname.replace(/[^/]*$/, '');
+      var paths = ['/', dir || '/'];
+      (document.cookie ? document.cookie.split(';') : []).forEach(function (item) {
+        var name = item.split('=')[0].trim();
+        if (!name) return;
+        paths.forEach(function (p) {
+          document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=' + p;
+        });
       });
-    }).then(function () {
-      overlay.clear(); writing.clear();
-      location.reload();
+    } catch (e) {}
+
+    var jobs = [];
+
+    if (global.indexedDB) {
+      if (indexedDB.databases) {
+        jobs.push(indexedDB.databases().then(function (list) {
+          return Promise.all((list || []).map(function (info) {
+            if (!info || !info.name) return null;
+            return new Promise(function (resolve) {
+              var req = indexedDB.deleteDatabase(info.name);
+              req.onsuccess = req.onerror = req.onblocked = function () { resolve(); };
+            });
+          }));
+        }).catch(function () {}));
+      } else {
+        ['linux-in-html', 'lih', 'lih-uploads', 'toylinux'].forEach(function (n) {
+          try { indexedDB.deleteDatabase(n); } catch (e) {}
+        });
+      }
+    }
+
+    if (global.caches && caches.keys) {
+      jobs.push(caches.keys().then(function (keys) {
+        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      }).catch(function () {}));
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+        return Promise.all(regs.map(function (r) { return r.unregister(); }));
+      }).catch(function () {}));
+    }
+
+    return Promise.all(jobs);
+  }
+
+  /* 重置：停掉虚拟机（否则后台还会把脏块写回 IndexedDB），清空所有站点数据，再带
+     时间戳重新加载，确保拿到的是首次启动的干净状态。 */
+  function clearDisk() {
+    try { if (emu && emu.destroy) emu.destroy(); } catch (e) {}
+    emu = null;
+    return clearAllSiteData().then(function () {
+      location.replace(location.pathname + '?reset=' + Date.now());
     });
   }
 
@@ -916,7 +965,7 @@
       };
       netMenu.querySelector('[data-act="guest-net"]').onclick = function () { configureGuestNetwork(); };
       netMenu.querySelector('[data-act="clear-disk"]').onclick = function () {
-        if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+        if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
         clearDisk();
       };
     }
@@ -951,7 +1000,7 @@
       };
       menu.querySelector('[data-act="clear-disk"]').onclick = function () {
         menu.hidden = true;
-        if (confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) clearDisk();
+        if (confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) clearDisk();
       };
       menu.querySelector('[data-act="diag"]').onclick = function () {
         menu.hidden = true;

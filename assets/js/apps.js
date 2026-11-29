@@ -551,9 +551,9 @@
           info.textContent = '磁盘增量：已记录 ' + di.blocks + ' 块（' + (di.blocks * 256 / 1024).toFixed(0) + ' KB，存浏览器 IndexedDB）';
         }
         var r1 = row('磁盘改动');
-        var b1 = el('button', 'tbtn', '清除并重载');
+        var b1 = el('button', 'tbtn', '重置虚拟机');
         b1.onclick = function () {
-          if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+          if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
           if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
         };
         r1.appendChild(b1);
@@ -656,10 +656,10 @@
         var r3 = row('磁盘增量');
         var di = global.LihVM && global.LihVM.diskInfo ? global.LihVM.diskInfo() : { blocks: 0 };
         p.appendChild(el('p', 'tiny', '已记录 ' + di.blocks + ' 块磁盘改动（IndexedDB，刷新后继续）。'));
-        var r4 = row('清除磁盘改动');
-        var cb = el('button', 'tbtn', '清除并重载');
+        var r4 = row('重置虚拟机');
+        var cb = el('button', 'tbtn', '重置');
         cb.onclick = function () {
-          if (!confirm('清除浏览器里保存的磁盘改动？虚拟机将回到初始镜像状态。')) return;
+          if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
           if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
         };
         r4.appendChild(cb);
@@ -695,7 +695,7 @@
         'guest 内可 <code>curl http://example.com</code>、<code>apt-get update</code>；<code>https://</code> 需要先装 <code>ca-certificates</code>。</p>' +
         '<h3>磁盘</h3>' +
         '<p>guest 写入的磁盘块保存在浏览器 IndexedDB 里，刷新或重开浏览器后继续用，相当于每个浏览器一份持久化磁盘；' +
-        '设置或电源菜单里可以「清除磁盘改动」回到初始镜像。</p>' +
+        '设置或电源菜单里可以「重置虚拟机」清空全部本地数据并回到初始状态。</p>' +
         '<p class="tiny">使用说明是独立页面 usage.html（新标签打开，返回不会重开虚拟机）。</p>' +
         '</div>'));
     }
