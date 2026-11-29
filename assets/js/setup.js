@@ -195,8 +195,12 @@
 
           if (local[role[0]] && global.LihLocal) {
             LihLocal.meta(d.id, role[0]).then(function (m) {
-              if (m) name.textContent = m.name + ' · ' + LihLocal.fmt(m.size);
-              else name.textContent = '文件丢失，请重选';
+              if (m) { name.textContent = m.name + ' · ' + LihLocal.fmt(m.size); return; }
+              /* 记录还在但文件没了（清过站点数据）：自动取消勾选，避免启动时才报错 */
+              name.textContent = '文件丢失，请重选';
+              delete local[role[0]]; delete localBytes[role[0]];
+              clr.disabled = true;
+              save();
             });
           }
 
