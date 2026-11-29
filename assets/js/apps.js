@@ -24,20 +24,17 @@
   function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); }
 
   var Sys = global.LihSys = {
-    photos: [], fsIndex: null, fsLoaded: false,
+    fsIndex: null, fsLoaded: false,
     settings: { wallpaper: 1, scale: 1, sound: true, theme: 'light', anims: true, termSize: 13, termFont: '', mem: 256, memSet: false, tz: 'Asia/Shanghai', keymap: 'us', autologin: true, showLog: true, host: 'debian-vm' },
     load: function () {
       try {
         var s = JSON.parse(localStorage.getItem('lih:settings') || 'null');
         if (s) Object.assign(Sys.settings, s);
-        var p = JSON.parse(localStorage.getItem('lih:photos') || '[]');
-        if (p && p.length) Sys.photos = p;
       } catch (e) {}
     },
     save: function () {
       try {
         localStorage.setItem('lih:settings', JSON.stringify(Sys.settings));
-        localStorage.setItem('lih:photos', JSON.stringify(Sys.photos.slice(-24)));
       } catch (e) {}
     },
     applySettings: function () {
@@ -47,10 +44,6 @@
       document.documentElement.dataset.theme = Sys.settings.theme === 'dark' ? 'dark' : 'light';
       if (global.VM && global.VM.setMuted) global.VM.setMuted(!Sys.settings.sound);
       if (global.LihExtras && global.LihExtras.applyLook) global.LihExtras.applyLook();
-    },
-    addPhoto: function (url, meta) {
-      var p = { id: 'p' + Date.now(), url: url, t: new Date().toLocaleString('zh-CN'), meta: meta || '' };
-      Sys.photos.push(p); Sys.save(); return p;
     },
     loadFs: function () {
       if (Sys.fsLoaded) return Promise.resolve(Sys.fsIndex);
@@ -66,6 +59,9 @@
     mount: function (body, api) {
       var wrap = el('div', 'term-wrap');
       body.appendChild(wrap);
+      /* 终端快捷键栏：串口里 Ctrl+C 之类的控制键没法只靠浏览器键盘发（会被页面吃掉） */
+      var bar = el('div', 'term-bar');
+      wrap.appendChild(bar);
       var view = el('div', 'app-term');
       wrap.appendChild(view);
       /* 移动端软键盘：用透明 textarea 作输入代理，必须在用户手势内聚焦 */
@@ -79,6 +75,48 @@
       proxy.rows = 1;
       wrap.appendChild(proxy);
       function focusTerm() { try { proxy.focus({ preventScroll: true }); } catch (e) { try { proxy.focus(); } catch (e2) {} } }
+      function sendRaw(payload) {
+        if (!global.VM) return;
+        try { global.VM.send(payload); } catch (e) {}
+      }
+      function termBarBtn(label, title, fn, cls) {
+        var b = el('button', 'term-key' + (cls ? ' ' + cls : ''), label);
+        b.title = title;
+        b.type = 'button';
+        b.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          fn(b);
+          focusTerm();
+        });
+        return b;
+      }
+      [['Ctrl+C', '中断当前命令（SIGINT）', '\x03'], ['Ctrl+D', 'EOF / 退出', '\x04'],
+       ['Ctrl+L', '清屏', '\x0c'], ['Ctrl+Z', '挂起当前进程', '\x1a'],
+       ['Tab', '补全', '\t'], ['Esc', 'ESC', '\x1b']].forEach(function (k) {
+        bar.appendChild(termBarBtn(k[0], k[1], function () { sendRaw(k[2]); }));
+      });
+      bar.appendChild(el('span', 'term-sep'));
+      [['←', '左', '\x1b[D'], ['↑', '上', '\x1b[A'], ['↓', '下', '\x1b[B'], ['→', '右', '\x1b[C']].forEach(function (k) {
+        bar.appendChild(termBarBtn(k[0], k[1] + '方向键', function () { sendRaw(k[2]); }));
+      });
+      bar.appendChild(el('span', 'term-sep'));
+      bar.appendChild(termBarBtn('复制', '复制选中的终端文本', function () {
+        var sel = String(window.getSelection ? window.getSelection() : '');
+        if (!sel) { api.toast('先在终端里选中文本'); return; }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(sel).then(function () { api.toast('已复制'); }).catch(function () { api.toast('复制失败'); });
+        } else {
+          try { document.execCommand('copy'); api.toast('已复制'); } catch (e) { api.toast('复制失败'); }
+        }
+      }));
+      bar.appendChild(termBarBtn('粘贴', '把剪贴板内容粘贴到 guest', function () {
+        if (!navigator.clipboard || !navigator.clipboard.readText) { api.toast('浏览器不允许读剪贴板'); return; }
+        navigator.clipboard.readText().then(function (txt) {
+          if (txt) sendRaw(txt.replace(/\r\n/g, '\r'));
+        }).catch(function () { api.toast('浏览器拒绝了剪贴板读取'); });
+      }));
+      bar.appendChild(termBarBtn('清屏', '清空显示（不发命令给 guest）', function () { t.clear(); }));
       var t = new global.LihTerm(view, { cursor: true });
       t.bytes(global.VM ? global.VM.backlog() : '');
       var off = global.VM ? global.VM.onData(function (s) { t.bytes(s); }) : null;
@@ -105,7 +143,12 @@
         }
         if (ctrl && !e.shiftKey && k.toLowerCase() === 'l') { e.preventDefault(); t.clear(); global.VM.send('\x0c'); return; }
         if (ctrl && !e.shiftKey && k.toLowerCase() === 'c') {
-          if (selText()) { e.preventDefault(); return; }
+          /* 有选区就按常见习惯复制，没有选区才把 ^C 发给 guest */
+          if (selText()) {
+            e.preventDefault();
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(selText()).catch(function () {});
+            return;
+          }
           e.preventDefault(); global.VM.send('\x03'); return;
         }
         if (ctrl && !e.shiftKey && k.toLowerCase() === 'd') { e.preventDefault(); global.VM.send('\x04'); return; }
@@ -169,23 +212,18 @@
 
   /* ---------- 虚拟机屏幕 ---------- */
   var screenApp = {
-    id: 'screen', title: '虚拟机屏幕', icon: 'monitor', width: 640, height: 440,
+    id: 'screen', title: '虚拟机屏幕', icon: 'monitor', width: 720, height: 520,
     mount: function (body, api) {
-      var wrap = el('div', 'screen-wrap-app');
-      var c = document.getElementById('screen_container');
-      if (c) { c.hidden = false; wrap.appendChild(c); }
-      var bar = el('div', 'screen-bar');
-      bar.appendChild(el('span', 'tiny', 'guest 内部 VGA 文本控制台（tty1，图形模式时是画面）'));
-      var b = el('button', 'tbtn', '最大化');
-      b.style.marginLeft = 'auto';
-      b.onclick = function () { api.win.max = !api.win.max; api.win.el.classList.toggle('max', api.win.max); };
-      bar.appendChild(b);
-      body.appendChild(wrap); body.appendChild(bar);
+      if (global.LihScreen) global.LihScreen.mount(body, api);
+      else body.appendChild(el('div', 'pad', '虚拟机屏幕模块未加载'));
     },
     onClose: function () {
-      var c = document.getElementById('screen_container');
-      var holder = document.getElementById('screen-holder');
-      if (c && holder) holder.appendChild(c);
+      if (global.LihScreen) global.LihScreen.restore();
+      else {
+        var c = document.getElementById('screen_container');
+        var holder = document.getElementById('screen-holder');
+        if (c && holder) holder.appendChild(c);
+      }
     }
   };
 
@@ -270,185 +308,6 @@
     }
   };
 
-  /* ---------- 相机 ---------- */
-  var cameraApp = {
-    id: 'camera', title: '相机', icon: 'camera', width: 600, height: 520,
-    mount: function (body, api) {
-      var stage = el('div', 'cam-stage');
-      var note = el('div', 'cam-empty', '正在申请摄像头权限…');
-      stage.appendChild(note);
-      var tools = el('div', 'cam-tools');
-      var bOpen = el('button', 'tbtn primary', '开启摄像头');
-      var bShot = el('button', 'tbtn', '拍照'); bShot.disabled = true;
-      var bStop = el('button', 'tbtn', '关闭摄像头'); bStop.disabled = true;
-      var bDiag = el('button', 'tbtn', '诊断');
-      tools.appendChild(bOpen); tools.appendChild(bShot); tools.appendChild(bStop); tools.appendChild(bDiag);
-      var status = el('div', 'cam-status');
-      body.appendChild(stage); body.appendChild(status); body.appendChild(tools);
-
-      var stream = null, video = null;
-
-      function setStatus(text, kind) {
-        status.textContent = text;
-        status.className = 'cam-status' + (kind ? ' ' + kind : '');
-      }
-
-      var CAM_TIMEOUT = 15000;
-      function openCam() {
-        bOpen.disabled = true;
-        var settled = false;
-        var guard = setTimeout(function () {
-          if (settled) return;
-          settled = true; bOpen.disabled = false; bOpen.textContent = '重新授权';
-          setStatus('摄像头授权没有响应（可能被浏览器拦截或没有可用设备）', 'warn');
-          stage.innerHTML = '<div class="cam-empty">等不到授权结果<br><span class="tiny">浏览器没有返回允许或拒绝。请点「重新授权」再试；' +
-            '若一直没有弹窗，检查站点权限设置或换一个支持摄像头的浏览器。</span></div>';
-        }, CAM_TIMEOUT);
-        setStatus('正在申请摄像头权限…（浏览器 getUserMedia）');
-        B.requestCamera({ facingMode: 'environment' }).then(function (s) {
-          settled = true; clearTimeout(guard);
-          stream = s;
-          stage.innerHTML = '';
-          video = document.createElement('video');
-          video.autoplay = true; video.muted = true; video.playsInline = true; video.setAttribute('playsinline', '');
-          video.srcObject = s;
-          stage.appendChild(video);
-          var p = video.play();
-          if (p && p.catch) p.catch(function () { /* 交给用户再点一次 */ });
-          video.onloadedmetadata = function () {
-            setStatus('预览中 · ' + video.videoWidth + '×' + video.videoHeight +
-              ' · 来源：浏览器 getUserMedia', 'ok');
-          };
-          bShot.disabled = false; bStop.disabled = false; bOpen.disabled = true;
-        }).catch(function (e) {
-          settled = true; clearTimeout(guard);
-          bOpen.disabled = false;
-          bOpen.textContent = '重新授权';
-          setStatus('摄像头权限被拒绝或不可用：' + e.message + '（' + (e.name || e.code || '') + '）', 'err');
-          stage.innerHTML = '<div class="cam-empty">无法打开摄像头<br><span class="tiny">' +
-            esc(e.message) + '<br>点「重新授权」再试一次（浏览器提示时选择允许）<br>或点「诊断」查看 isSupport / featurePolicy / 安全上下文</span></div>';
-        });
-      }
-      bOpen.onclick = openCam;
-
-      bShot.onclick = function () {
-        if (!video || !video.videoWidth) { setStatus('画面还没就绪', 'warn'); return; }
-        var c = document.createElement('canvas');
-        c.width = video.videoWidth; c.height = video.videoHeight;
-        c.getContext('2d').drawImage(video, 0, 0);
-        Sys.addPhoto(c.toDataURL('image/png'), '摄像头');
-        setStatus('已拍照并加入图库', 'ok');
-      };
-
-      function stop() {
-        B.stopMedia(stream).then(function () {
-          stream = null;
-          if (video) { video.srcObject = null; video = null; }
-          stage.innerHTML = '<div class="cam-empty">摄像头已关闭</div>';
-          bShot.disabled = true; bStop.disabled = true; bOpen.disabled = false;
-          setStatus('已停止摄像头，媒体流已释放', 'ok');
-        });
-      }
-      bStop.onclick = stop;
-      bDiag.onclick = function () {
-        var d = B.cameraDiagnostics();
-        setStatus('诊断：featurePolicy=' + JSON.stringify(d.featurePolicy) +
-          ' · 安全上下文=' + d.secureContext + ' · getUserMedia=' + d.mediaDevices);
-      };
-      api._stop = stop;
-      // 进入相机即自动申请权限并出预览，不需要用户再点按钮
-      setStatus('正在申请摄像头权限…（浏览器 getUserMedia）');
-      openCam();
-    },
-    onClose: function (api) { if (api._stop) api._stop(); }
-  };
-
-  /* ---------- 图库 ---------- */
-  var galleryApp = {
-    id: 'gallery', title: '图库', icon: 'gallery', width: 680, height: 470,
-    mount: function (body, api) {
-      var grid = el('div', 'gal'), bar = el('div', 'cam-tools');
-      var bSave = el('button', 'tbtn', '保存到相册'); bSave.disabled = true;
-      var bDel = el('button', 'tbtn', '删除'); bDel.disabled = true;
-      var info = el('span', 'tiny'); info.style.marginLeft = 'auto';
-      bar.appendChild(bSave); bar.appendChild(bDel); bar.appendChild(info);
-      body.appendChild(grid); body.appendChild(bar);
-      var sel = null;
-      function render() {
-        grid.innerHTML = '';
-        if (!Sys.photos.length) { grid.innerHTML = '<div class="tiny" style="padding:12px">还没有照片。打开「相机」拍照后会出现在这里。</div>'; return; }
-        Sys.photos.slice().reverse().forEach(function (p) {
-          var f = document.createElement('figure');
-          var img = document.createElement('img'); img.src = p.url; img.alt = '照片';
-          var cap = el('figcaption');
-          cap.appendChild(el('span', '', p.t.split(' ')[1] || p.t));
-          var d = el('button', 'tbtn', '删'); d.style.padding = '0 6px';
-          d.onclick = function (ev) {
-            ev.stopPropagation();
-            Sys.photos = Sys.photos.filter(function (x) { return x.id !== p.id; });
-            Sys.save(); render();
-          };
-          cap.appendChild(d);
-          f.appendChild(img); f.appendChild(cap);
-          f.onclick = function () {
-            sel = p; bSave.disabled = false; bDel.disabled = false;
-            grid.querySelectorAll('figure').forEach(function (x) { x.style.outline = ''; });
-            f.style.outline = '2px solid var(--accent)';
-            info.textContent = p.t;
-          };
-          grid.appendChild(f);
-        });
-      }
-      bSave.onclick = function () {
-        if (!sel) return;
-        B.saveImageToAlbum(sel.url).then(function (r) {
-          api.toast('照片已下载到本机');
-        }).catch(function (e) { api.toast('保存失败：' + e.message); });
-      };
-      bDel.onclick = function () {
-        if (!sel) return;
-        Sys.photos = Sys.photos.filter(function (x) { return x.id !== sel.id; });
-        Sys.save(); sel = null; bSave.disabled = true; bDel.disabled = true; render();
-      };
-      render();
-    }
-  };
-
-  /* ---------- 计算器 ---------- */
-  var calcApp = {
-    id: 'calc', title: '计算器', icon: 'calc', width: 320, height: 430,
-    mount: function (body) {
-      var wrap = h('<div class="calc"><div class="out">0</div><div class="keys"></div></div>');
-      body.appendChild(wrap);
-      var out = wrap.querySelector('.out'), keys = wrap.querySelector('.keys'), expr = '';
-      ['C', '(', ')', '/', '7', '8', '9', '*', '4', '5', '6', '-', '1', '2', '3', '+', '0', '.', '←', '=']
-        .forEach(function (k) {
-          var b = el('button', ('/*-+'.indexOf(k) >= 0 && k.length === 1) ? 'op' : (k === '=' ? 'eq' : ''), k);
-          b.onclick = function () { press(k); };
-          keys.appendChild(b);
-        });
-      function press(k) {
-        if (k === 'C') { expr = ''; }
-        else if (k === '←') { expr = expr.slice(0, -1); }
-        else if (k === '=') {
-          try {
-            if (!/^[0-9+\-*/(). ]+$/.test(expr)) throw new Error('非法字符');
-            var v = Function('"use strict";return (' + expr + ')')();
-            expr = String(parseFloat(Number(v).toPrecision(12)));
-          } catch (e) { expr = '错误'; }
-        } else expr += k;
-        out.textContent = expr || '0';
-      }
-      body.tabIndex = 0;
-      body.addEventListener('keydown', function (e) {
-        if (/^[0-9+\-*/().]$/.test(e.key)) { press(e.key); e.preventDefault(); }
-        else if (e.key === 'Enter') { press('='); e.preventDefault(); }
-        else if (e.key === 'Backspace') { press('←'); e.preventDefault(); }
-      });
-      setTimeout(function () { body.focus(); }, 60);
-    }
-  };
-
   /* ---------- 文本编辑器（可读写真实文件） ---------- */
   var editorApp = {
     id: 'editor', title: '文本编辑器', icon: 'edit', width: 660, height: 480,
@@ -515,21 +374,65 @@
 
   /* ---------- 设置 ---------- */
   var settingsApp = {
-    id: 'settings', title: '设置', icon: 'settings', width: 640, height: 480,
+    id: 'settings', title: '设置', icon: 'settings', width: 720, height: 560,
     mount: function (body) {
       var wrap = h('<div class="settings"><div class="side"></div><div class="pane"></div></div>');
       body.appendChild(wrap);
       var side = wrap.querySelector('.side'), pane = wrap.querySelector('.pane');
-      [['外观', viewLook], ['声音', viewSound], ['网络', viewNetwork], ['高级', viewAdv], ['性能', viewPerf], ['系统信息', viewAbout]].forEach(function (t, i) {
-        var b = el('button', '', t[0]);
-        b.onclick = function () {
-          side.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
-          b.classList.add('on'); pane.innerHTML = ''; t[1](pane);
-          pane.classList.remove('pane-in'); void pane.offsetWidth; pane.classList.add('pane-in');
-        };
-        side.appendChild(b);
-        if (i === 0) setTimeout(function () { b.click(); }, 0);
-      });
+      [['外观', viewLook], ['声音', viewSound], ['桌面设置', viewDesktop], ['系统配置', viewSystem],
+       ['软件包', viewPackages], ['网络', viewNetwork], ['存储与磁盘', viewStorage], ['高级', viewAdv],
+       ['性能', viewPerf], ['系统信息', viewAbout]]
+        .forEach(function (t, i) {
+          var b = el('button', '', t[0]);
+          b.type = 'button';
+          b.onclick = function () {
+            side.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+            b.classList.add('on'); pane.innerHTML = ''; t[1](pane);
+            pane.classList.remove('pane-in'); void pane.offsetWidth; pane.classList.add('pane-in');
+          };
+          side.appendChild(b);
+          if (i === 0) setTimeout(function () { b.click(); }, 0);
+        });
+
+      function viewDesktop(p) {
+        if (!global.LihSetup) { p.textContent = '桌面设置模块未加载'; return; }
+        global.LihSetup.renderDesktop(p);
+      }
+      function viewSystem(p) {
+        if (!global.LihSetup) { p.textContent = '系统配置模块未加载'; return; }
+        global.LihSetup.renderSystem(p);
+      }
+      function viewStorage(p) {
+        if (!global.LihSetup) { p.textContent = '存储模块未加载'; return; }
+        global.LihSetup.renderStorage(p);
+      }
+      function viewPackages(p) {
+        p.appendChild(el('h3', '', '软件包管理器'));
+        p.appendChild(el('p', 'tiny', '安装、搜索、升级都走 guest 里真实的 ' +
+          (global.LihDistro ? global.LihDistro.manager() : 'apt') + '，按当前发行版自动适配。'));
+        var row = el('div', 'set-row');
+        row.appendChild(el('span', '', '打开软件包窗口'));
+        var b = el('button', 'tbtn primary', '打开');
+        b.onclick = function () { if (global.LihApps && LihApps.pkg) WM.open(LihApps.pkg); else WM.toast('软件包模块未加载'); };
+        row.appendChild(b);
+        p.appendChild(row);
+        p.appendChild(el('h3', '', '当前系统'));
+        var k = el('div', 'kv');
+        if (global.LihDistro) {
+          var d = global.LihDistro.current();
+          [['发行版', d.name], ['家族', global.LihDistro.family().label], ['包管理器', global.LihDistro.manager()]].forEach(function (r) {
+            k.appendChild(el('b', '', r[0])); k.appendChild(el('span', '', r[1]));
+          });
+          p.appendChild(k);
+          var rb = el('div', 'set-row');
+          rb.appendChild(el('span', '', '切换启动系统'));
+          var bb = el('button', 'tbtn', '重新选择');
+          bb.onclick = function () { global.LihSetup.openChooser(); };
+          rb.appendChild(bb);
+          p.appendChild(rb);
+          p.appendChild(el('p', 'tiny', '切换发行版会重新加载页面；不同系统的镜像与磁盘互不共用。'));
+        }
+      }
 
       function viewLook(p) {
         p.appendChild(el('h3', '', '墙纸'));
@@ -684,7 +587,8 @@
         var k = el('div', 'kv'), rows = [];
         var ns = global.LihVM && global.LihVM.netStatus ? global.LihVM.netStatus() : { relay: '', guest: 'off' };
         var di = global.LihVM && global.LihVM.diskInfo ? global.LihVM.diskInfo() : { blocks: 0 };
-        rows.push(['发行版', 'Debian GNU/Linux 12 (bookworm) i386']);
+        rows.push(['发行版', global.LihDistro ? global.LihDistro.current().name : 'Debian GNU/Linux 12 (bookworm) i386']);
+        rows.push(['包管理器', global.LihDistro ? global.LihDistro.manager() : 'apt']);
         rows.push(['内核', global.LihVM && global.LihVM.kernel ? global.LihVM.kernel : '识别中']);
         rows.push(['模拟器', 'v86（WebAssembly x86，BSD-2-Clause）']);
         rows.push(['客户机内存', (Sys.settings.memSet ? Sys.settings.mem : 256) + ' MB']);
@@ -698,7 +602,8 @@
         var live = el('pre', 'live-info', '读取中…');
         p.appendChild(live);
         if (global.LihVM) {
-          global.LihVM.exec('uname -srm; free -m | head -2; df -h / | tail -1; dpkg -l 2>/dev/null | grep -c "^ii"', 12000).then(function (r) {
+          var listCmd = global.LihDistro ? global.LihDistro.family().list : 'dpkg -l | grep -c "^ii"';
+          global.LihVM.exec('uname -srm; free -m | head -2; df -h / | tail -1; ' + listCmd + ' 2>/dev/null | wc -l', 12000).then(function (r) {
             live.textContent = r.out || '（无输出）';
           }).catch(function () { live.textContent = '读取失败'; });
         } else live.textContent = '虚拟机未启动';
@@ -752,7 +657,7 @@
         var di = global.LihVM && global.LihVM.diskInfo ? global.LihVM.diskInfo() : { blocks: 0 };
         p.appendChild(el('p', 'tiny', '已记录 ' + di.blocks + ' 块磁盘改动（IndexedDB，刷新后继续）。'));
         var r4 = row('重置虚拟机');
-        var cb = el('button', 'tbtn', '重置虚拟机');
+        var cb = el('button', 'tbtn', '重置');
         cb.onclick = function () {
           if (!confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) return;
           if (global.LihVM && global.LihVM.clearDisk) global.LihVM.clearDisk();
@@ -766,13 +671,16 @@
   var aboutApp = {
     id: 'about', title: '关于与许可', icon: 'logo', width: 720, height: 520,
     mount: function (body) {
+      var D = global.LihDistro;
+      var distroName = D ? D.current().name : 'Debian GNU/Linux 12 (bookworm) i386';
+      var famName = D ? D.family().label : 'Debian / Ubuntu';
       body.appendChild(h('<div class="doc">' +
         '<div class="about-head"><img src="assets/icons/logo.svg" alt="Linux in HTML"><div>' +
-        '<div class="about-name">Linux in HTML</div><div class="about-ver">浏览器里的 Debian GNU/Linux 12 (bookworm) i386</div>' +
+        '<div class="about-name">Linux in HTML</div><div class="about-ver">浏览器里的 ' + distroName + ' · ' + famName + '</div>' +
         '<div class="about-ver">桌面 UI 改编自 Toy Linux（LING不道，GPL-3.0-or-later）· 本项目以 GPL-3.0-or-later 分发</div></div></div>' +
         docLinksHTML() +
-        '<p>在浏览器里真跑 Linux：v86 用 WebAssembly 模拟 x86 CPU，引导 Debian 官方 32 位内核 6.1.0-50-686，' +
-        '挂载 384 MB 的 Debian 12 i386 磁盘镜像。终端直连 guest 串口控制台，桌面上的文件 / 编辑器 / 系统信息都通过真实 shell 读写 guest。</p>' +
+        '<p>在浏览器里真跑 Linux：v86 用 WebAssembly 模拟 x86 CPU，引导 32 位内核并挂载按需分块的磁盘镜像。' +
+        '终端直连 guest 串口控制台，桌面上的文件 / 编辑器 / 软件包 / 系统配置都通过真实 shell 读写 guest。</p>' +
         '<h3>组件与许可证</h3>' +
         '<table><tr><th>组件</th><th>许可证</th><th>义务</th></tr>' +
         '<tr><td>v86（x86 模拟器）</td><td>BSD-2-Clause</td><td>保留版权与免责声明：lib/v86.js、THIRD-PARTY-NOTICES.md</td></tr>' +
@@ -787,7 +695,7 @@
         'guest 内可 <code>curl http://example.com</code>、<code>apt-get update</code>；<code>https://</code> 需要先装 <code>ca-certificates</code>。</p>' +
         '<h3>磁盘</h3>' +
         '<p>guest 写入的磁盘块保存在浏览器 IndexedDB 里，刷新或重开浏览器后继续用，相当于每个浏览器一份持久化磁盘；' +
-        '设置或电源菜单里可以「清除磁盘改动」回到初始镜像。</p>' +
+        '设置或电源菜单里可以「重置虚拟机」清空全部本地数据并回到初始状态。</p>' +
         '<p class="tiny">使用说明是独立页面 usage.html（新标签打开，返回不会重开虚拟机）。</p>' +
         '</div>'));
     }
@@ -806,16 +714,19 @@
         '<h3>要点</h3>' +
         '<ul><li>页面打开自动开机；引导期间是 ttyS0 实时串口日志，看到 <code>root@debian-vm:~#</code> 即完成，随后自动进桌面。</li>' +
         '<li>登录是 <b>root / root</b>；页面默认自动登录串口控制台，终端里直接就是 root shell。</li>' +
-        '<li>Dock 打开应用：终端、文件、编辑器、相机、图库、计算器、设置、虚拟机屏幕、关于与许可、帮助。</li>' +
+        '<li>Dock 打开应用：终端、文件、编辑器、设置、软件包、虚拟机屏幕、已上传文件、关于与许可、帮助。</li>' +
+        '<li>启动前会先让你选系统：Debian 12 内置镜像开箱可用；Alpine / Arch 需要填一个 i386 镜像地址。</li>' +
+        '<li>设置 → 系统配置里有换源、建账号、改密码、主机名、时区、DNS、SSH、CA、键盘、磁盘、包列表、清缓存、升级。</li>' +
+        '<li>设置 → 桌面设置可以装 TUI 工具箱 / X11+TWM / LXDE（预写 .sh 脚本，实时日志）。</li>' +
         '<li>网络由页面自动配置（WISP 中继 + guest 静态地址）；换中继在「设置 → 网络」里填地址再重连。</li>' +
-        '<li>磁盘改动持久化在浏览器 IndexedDB；刷新不丢，可在设置或电源菜单里清除。</li>' +
+        '<li>磁盘改动持久化在浏览器 IndexedDB；可在「设置 → 存储与磁盘」导出 / 导入 .lihdisk 备份。</li>' +
         '<li>上传 .deb 会走 guest 真实 dpkg 安装并在桌面生成图标。</li></ul>' +
         '<p class="tiny">本项目以 GPL-3.0-or-later 分发：桌面 UI 改编自 Toy Linux（作者 LING不道）；第三方组件许可见 THIRD-PARTY-NOTICES.md。</p>' +
         '</div>'));
     }
   };
 
-  var APPS = [screenApp, termApp, filesApp, cameraApp, galleryApp, calcApp, editorApp, settingsApp, aboutApp, helpApp];
+  var APPS = [screenApp, termApp, filesApp, editorApp, settingsApp, aboutApp, helpApp];
   global.LihApps = { list: APPS };
   APPS.forEach(function (a) { global.LihApps[a.id] = a; });
 })(window);

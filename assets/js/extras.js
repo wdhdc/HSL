@@ -28,7 +28,9 @@
       '<div class="wiz-steps"><i class="' + (WIZ.step >= 1 ? 'on' : '') + '"></i><i class="' + (WIZ.step >= 2 ? 'on' : '') + '"></i><i class="' + (WIZ.step >= 3 ? 'on' : '') + '"></i></div>' +
       wizBody() +
       '<div class="wiz-foot">' +
-      (WIZ.step > 1 ? '<button class="tbtn" id="wiz-back">上一步</button>' : '<span class="tiny">登录固定为 root / root，可在设置里改主机名与时区</span>') +
+      (WIZ.step > 1 ? '<button class="tbtn" id="wiz-back">上一步</button>' :
+        '<span class="tiny">登录：' + (global.LihDistro ? (LihDistro.login().user + ' / ' + (LihDistro.login().password || '（空密码）')) : 'root / root') +
+        '；更多系统配置在设置 → 系统配置</span>') +
       '<span class="wiz-gap"></span>' +
       '<button class="tbtn" id="wiz-skip">跳过</button>' +
       '<button class="tbtn primary" id="wiz-next">' + (WIZ.step === 3 ? '完成' : '下一步') + '</button>' +
@@ -405,6 +407,10 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     applyLook();
-    setTimeout(renderWizard, 60);
+    /* 先让用户选发行版；选完再弹初始设置，避免两个全屏浮层互相挡住 */
+    setTimeout(function () {
+      if (global.LihSetup && LihSetup.chooserOpen) return;
+      renderWizard();
+    }, 60);
   });
 })(window);

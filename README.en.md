@@ -7,7 +7,7 @@ A **real Debian 12 i386 virtual machine** inside a browser tab: real kernel, rea
 The desktop around it (top bar, dock, windows, apps) is drawn by the page on the host side and does not depend on X11 inside the guest.
 
 - Emulator: [v86](https://github.com/copy/v86), x86 → WebAssembly JIT, rendered into a `<canvas>`
-- Guest: Debian 12 bookworm i386, kernel 6.1.0-50-686, sysvinit + udev + apt
+- Guest: Debian 12 bookworm i386 by default, kernel 6.1.0-50-686, sysvinit + udev + apt; you can switch to Alpine or Arch at boot with your own i386 images
 - Network: WISP over WebSocket, relayed into real TCP by the bundled `server.js`
 - Disk: one 384 MB ext4 image; writes are stored in IndexedDB and survive a reload
 - Desktop: plain HTML / CSS / JS, no framework, no CDN, works offline
@@ -15,25 +15,29 @@ The desktop around it (top bar, dock, windows, apps) is drawn by the page on the
 ## Quick start
 
 ```bash
-cd linux-in-html
+cd HSL
 npm install          # single dependency: ws
 node server.js       # http://127.0.0.1:8080/
 ```
 
 `start.bat` (Windows) and `start.sh` (macOS / Linux) install the dependency automatically.
 
-Open <http://127.0.0.1:8080/> and wait: the page boots the VM, logs in as `root/root` on the serial console, configures the guest network and shows the desktop on its own. No buttons to press.
+Open <http://127.0.0.1:8080/>: a distro chooser appears first. Keep the bundled Debian 12 image or switch to Alpine / Arch and provide your own 32-bit kernel, initrd and disk image URL. After pressing Start the page boots the VM, logs in automatically, configures the guest network and opens the desktop.
 
 > Do not open `index.html` from disk (`file://`): the browser will not let it read the wasm engine or the disk image, and the page tells you to use `node server.js`.
 
 ## Desktop and apps
 
 - Top bar: activities / current window / clock / kernel / theme / network / volume / power menu.
-- Dock: terminal, files, editor, camera, gallery, calculator, settings, VM screen, uploads, about & licenses, help. Clicking an icon opens or focuses its window.
+- Dock: terminal, files, editor, package manager, settings, VM screen, uploads, about & licenses, help. Clicking an icon opens or focuses its window.
 - Windows drag, minimize, maximize, close; `Alt`+`Tab` cycles windows, `Ctrl`+`Alt`+`←`/`→` switches the two workspaces.
 - On narrow screens the dock becomes a horizontal strip, windows fit the viewport and touch targets grow.
 - A three-step first-run wizard (hostname, timezone, theme) appears once and can be skipped or re-opened from Settings.
 - Files can be injected into the guest over the serial channel; uploading a `.deb` runs a real `dpkg -i`, reads its `.desktop` entry and adds a dock icon that launches the program inside the guest.
+- Settings → System has 14 one-click maintenance commands (mirror, add user, root password, hostname, timezone, DNS, SSH, CA certificates, keyboard, disk usage, installed packages, clean cache, upgrade, repair apt/dpkg), with live output.
+- Settings → Desktop offers four desktop recipes (console, TUI toolkit, TWM, LXDE), each with a viewable/copyable `.sh` script that picks `apt` / `apk` / `pacman` for the current distro.
+- Settings → Storage & disk exports the virtual disk's changed blocks to a `.lihdisk` file and imports it back on another browser or machine, validating block size and out-of-range blocks first.
+- The VM screen window adds Ctrl+Alt+Del, Ctrl+Alt+F1/F7, Alt+Tab buttons plus "full web page" and real fullscreen modes.
 
 Full instructions, shortcuts and FAQ live in the standalone [`usage.html`](usage.html) page — it starts no VM and costs no CPU.
 
@@ -71,7 +75,7 @@ Check it inside the guest with `curl -sS http://example.com -o /dev/null -w '%{h
 
 ## Persistence
 
-Writes to the 384 MB ext4 disk are kept in IndexedDB, so packages and files survive reloads. Each browser keeps its own disk: another browser, another device or a private window sees a different (or factory) disk. Power menu → "Clear disk changes" resets it.
+Writes to the 384 MB ext4 disk are kept in IndexedDB, so packages and files survive reloads. Each browser keeps its own disk: another browser, another device or a private window sees a different (or factory) disk. Power menu → "Clear disk changes" resets it. Power menu → "Export disk changes…" writes the changed blocks to a `.lihdisk` file (JSON, 256-byte blocks, base64) and "Import disk changes…" restores it on another browser or machine after validating block size and block numbers, then reloads the VM.
 
 ## Layout
 
@@ -100,7 +104,9 @@ licenses/               full license texts (GPL-3.0 …)
 - No CA bundle in the image: install `ca-certificates` before using `https://`.
 - Name resolution (port 53) goes through `server.js` `/dns-query` over UDP; without a local server the page falls back to public DoH (`cloudflare-dns.com`), and if that endpoint is unreachable the guest reports `Could not resolve host` while the TCP relay itself still works (verify with a direct-IP URL).
 - The serial channel is slow — keep injected files in the tens-of-KB range. The disk is 384 MB; check `df -h` before big installs.
-- No GPU acceleration and no sound card pass-through. You can `apt install xorg` inside the guest, but it will not be fast.
+- The bundled image was trimmed to fit 384 MB, which left dpkg half-configured (`less`, `perl` and a duplicate apt source). Run Settings → System → Repair package manager before installing anything; it reinstalls the perl pieces, restores `less`, dedupes sources and takes a few minutes. Until it finishes, `apt install` reports `Unmet dependencies`.
+- No GPU acceleration and no sound card pass-through. About 100 MB is free on the bundled disk, which is not enough for full X11 / LXDE (the recipe checks and refuses); the slim TWM recipe needs the apt repair first.
+- Alpine / Arch recipes require your own 32-bit (i386 / x86) kernel, initrd and disk image — v86 cannot run 64-bit guests, and the repo ships only Debian.
 - If memory is tight the page retries the boot at 320 / 256 / 192 / 128 MB before giving up.
 
 ## Slow networks (China)
@@ -109,7 +115,7 @@ licenses/               full license texts (GPL-3.0 …)
 - Disk parts are zstd-compressed (`images/*.img.zst`: 384 MB disk cut into 2 MB parts, ~100 MB total); v86 decompresses them on the fly, and a boot only pulls the 35–40 MB it touches.
 - Parts are deliberately small: the guest's libata driver has a 30 s timeout per `READ DMA`, so a part that cannot finish downloading in time takes the IDE controller down (`ata1: lost interrupt`) and the boot hangs — exactly what 32 MB parts did on Pages.
 - On `*.github.io`, `images/` is fetched through a GitHub reverse proxy by default (`https://gh-proxy.com/…`): github.io measures ~50 KB/s from China, which stalls the boot at "waiting for kernel output". Add `?assets=off` to force same-origin, or `?assets=<prefix>` for another mirror:
-  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/linux-in-html/gh-pages`
+  `index.html?assets=https://ghproxy.net/https://raw.githubusercontent.com/wdhdc/HSL/gh-pages`
 - Fixed 30 s / 90 s boot timeouts are gone: any progress (serial bytes, disk part downloads, kernel download) keeps the boot alive; only 45 s of total silence fails, and the boot screen shows the megabytes downloaded. On a 150 KB/s link the desktop arrives in about 4–5 minutes; on a 1 MB/s mirror, about a minute.
 - WISP is a long-lived WebSocket; on Pages you must provide a public `wss://…/wisp/`. Run `server.js` behind Nginx + TLS on a small VPS if needed.
 

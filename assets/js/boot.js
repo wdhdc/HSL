@@ -55,6 +55,19 @@
   var BLOCK = 256;            /* v86 block_cache 以 256 字节为一块 */
   var DB_NAME = 'linux-in-html';
 
+  /* 每个发行版 / 每套镜像一份独立磁盘增量：切换 Alpine / Arch 不会把 Debian 的块写进去 */
+  function dbName() {
+    var d = global.LihDistro ? LihDistro.current() : null;
+    if (!d || d.builtin) return DB_NAME;
+    var im = LihDistro.image(d.id) || {};
+    var L = im.local || {};
+    var s = [im.mode, im.url, im.kernel, im.initrd, im.disk, im.sizeMB,
+      Object.keys(L).filter(function (k) { return L[k]; }).sort().join('+')].join('|');
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return DB_NAME + ':' + d.id + ':' + h.toString(36);
+  }
+
   var serial = '', listeners = [], bytesRx = 0, t0 = 0, kernelVer = '', emu = null;
   var pending = [], dec = new TextDecoder('utf-8');
   var bootErr = null, readyResolve, readyPromise = new Promise(function (r) { readyResolve = r; });
@@ -69,7 +82,7 @@
     if (dbPromise) return dbPromise;
     dbPromise = new Promise(function (resolve, reject) {
       if (!('indexedDB' in global)) { reject(new Error('IndexedDB unavailable')); return; }
-      var req = indexedDB.open(DB_NAME, 1);
+      var req = indexedDB.open(dbName(), 1);
       req.onupgradeneeded = function () {
         var db = req.result;
         if (!db.objectStoreNames.contains('blocks')) db.createObjectStore('blocks');
@@ -352,8 +365,76 @@
     }).catch(function () { setNetworkBadge('fail', '配置失败'); return false; });
   }
 
+  /* 磁盘改动导出 / 导入：浏览器清理数据后还能把增量带回来 */
+  function bytesToB64(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i += 8192) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return btoa(s);
+  }
+  function b64ToBytes(text) {
+    var bin = atob(text), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function diskExport() {
+    var blocks = [];
+    overlay.forEach(function (bytes, idx) { blocks.push([idx, bytesToB64(bytes)]); });
+    return {
+      format: 'lihdisk', version: 1, blockSize: BLOCK,
+      distro: global.LihDistro ? LihDistro.currentId() : 'debian',
+      createdAt: new Date().toISOString(),
+      blocks: blocks,
+    };
+  }
+  function diskImport(data) {
+    return new Promise(function (resolve, reject) {
+      if (!data || data.format !== 'lihdisk' || data.version !== 1) { reject(new Error('不是 .lihdisk 文件')); return; }
+      if (data.blockSize !== BLOCK) { reject(new Error('块大小不匹配')); return; }
+      var diskSize = CFG.diskSize;
+      try {
+        var bcfg = global.LihDistro && LihDistro.bootConfig(A);
+        if (bcfg && bcfg.hda && bcfg.hda.size) diskSize = bcfg.hda.size;
+      } catch (e) {}
+      var maxBlock = Math.floor(diskSize / BLOCK);
+      var entries = [];
+      try {
+        data.blocks.forEach(function (pair) {
+          var idx = Number(pair[0]);
+          if (!(idx >= 0 && idx < maxBlock)) throw new Error('块序号越界：' + pair[0]);
+          var bytes = b64ToBytes(pair[1]);
+          if (bytes.length !== BLOCK) throw new Error('块长度不是 256 字节');
+          entries.push([idx, bytes]);
+        });
+      } catch (e) { reject(e); return; }
+      if (!entries.length) { reject(new Error('文件里没有磁盘块')); return; }
+
+      writing.clear();
+      openDB().then(function (db) {
+        return new Promise(function (done, bad) {
+          var tx = db.transaction('blocks', 'readwrite');
+          var store = tx.objectStore('blocks');
+          store.clear();
+          entries.forEach(function (e) { store.put(e[1], e[0]); });
+          tx.oncomplete = done;
+          tx.onerror = function () { bad(tx.error || new Error('IndexedDB 写入失败')); };
+          tx.onabort = function () { bad(tx.error || new Error('IndexedDB 写入中断')); };
+        });
+      }).then(function () {
+        overlay.clear(); writing.clear();
+        entries.forEach(function (e) { overlay.set(e[0], e[1]); });
+        resolve(true);
+        setTimeout(function () { location.reload(); }, 350);
+      }).catch(reject);
+    });
+  }
+
   var VM = global.LihVM = {
     kernel: '', ready: readyPromise,
+    shellReady: function () { return !!login.shell; },
+    diskExport: diskExport,
+    diskImport: diskImport,
     bootError: function () { return bootErr; },
     send: function (s) { if (emu) { try { emu.serial0_send(s); } catch (e) {} } },
     onData: function (cb) { listeners.push(cb); return function () { listeners = listeners.filter(function (x) { return x !== cb; }); }; },
@@ -479,7 +560,15 @@
     var Ctor = global.V86 || global.V86Starter;
     if (!Ctor) { fail(new Error('未能加载 v86 运行时（lib/v86.js）')); return; }
     if (typeof WebAssembly === 'undefined') { fail(new Error('当前浏览器不支持 WebAssembly')); return; }
-    step(20, '启动虚拟机（客户机内存 ' + mbSize + ' MB）…');
+
+    /* 发行版层负责给出 bzImage / initrd / hda / cdrom / cmdline；没有可用镜像就明确报错，不静默退回 Debian */
+    var distro = global.LihDistro ? LihDistro.current() : null;
+    var boot = global.LihDistro ? LihDistro.bootConfig(A) : null;
+    if (global.LihDistro && !boot) {
+      fail(new Error(distro.name + ' 还没有可用的镜像：请在「选择系统」或设置里填 i386 镜像地址'));
+      return;
+    }
+    step(20, '启动虚拟机（' + (distro ? distro.name : 'Debian') + '，客户机内存 ' + mbSize + ' MB）…');
     t0 = Date.now();
     var cfg = {
       wasm_path: CFG.wasm,
@@ -487,29 +576,53 @@
       vga_memory_size: CFG.vgaMem,
       bios: { url: CFG.bios },
       vga_bios: { url: CFG.vgabios },
-      bzimage: { url: A(CFG.kernel) },
-      initrd: { url: A(CFG.initrd) },
-      hda: {
-        url: A(CFG.diskUrl), size: CFG.diskSize, async: true,
-        use_parts: true, fixed_chunk_size: CFG.chunk
-      },
-      cmdline: CFG.cmdline,
       screen_container: document.getElementById('screen_container'),
       autostart: false,
       disable_speaker: true,
       uart1: true
     };
+    if (boot) {
+      cfg.bzimage = boot.bzimage ? { url: boot.bzimage } : undefined;
+      cfg.initrd = boot.initrd ? { url: boot.initrd } : undefined;
+      cfg.hda = boot.hda || undefined;
+      cfg.cdrom = boot.cdrom || undefined;
+      cfg.cmdline = boot.cmdline || CFG.cmdline;
+    } else {
+      cfg.bzimage = { url: A(CFG.kernel) };
+      cfg.initrd = { url: A(CFG.initrd) };
+      cfg.hda = { url: A(CFG.diskUrl), size: CFG.diskSize, async: true, use_parts: true, fixed_chunk_size: CFG.chunk };
+      cfg.cmdline = CFG.cmdline;
+    }
+    if (!cfg.bzimage) delete cfg.bzimage;
+    if (!cfg.initrd) delete cfg.initrd;
+    if (!cfg.hda) delete cfg.hda;
+    if (!cfg.cdrom) delete cfg.cdrom;
+
     var relay = relayForV86();
     if (relay) cfg.net_device = { type: 'virtio', relay_url: relay, id: 0 };
-    try {
-      emu = new Ctor(cfg);
-    } catch (e) {
-      retryEmu('虚拟机创建失败：' + ((e && e.message) || e));
+
+    var finishStart = function () {
+      wire(emu);
+      startProgressWatch();
+      step(26, '虚拟机已启动，等待内核输出…');
+    };
+    var create = function (conf) {
+      try { emu = new Ctor(conf); } catch (e) { retryEmu('虚拟机创建失败：' + ((e && e.message) || e)); return false; }
+      return true;
+    };
+
+    /* 本地导入的镜像存在 IndexedDB 里，启动前要读出来换成 blob: URL（blob 支持 Range，磁盘仍按需读） */
+    if (global.LihLocal && LihLocal.needs(cfg)) {
+      step(24, '读取本地镜像文件…');
+      LihLocal.materialize(cfg).then(function (conf) {
+        if (create(conf)) finishStart();
+      }).catch(function (e) {
+        fail(new Error('本地镜像读取失败：' + ((e && e.message) || e)));
+      });
       return;
     }
-    wire(emu);
-    startProgressWatch();
-    step(26, '虚拟机已启动，等待内核输出…');
+
+    if (create(cfg)) finishStart();
   }
   /* 静态托管上内核与磁盘是按需下载的，慢网络里几十秒没有串口输出很正常。所以这里不看绝对耗时，
      只看有没有进展：串口每吐一批字节、磁盘每读到一段数据都记一次心跳，连续 45 秒没心跳才判失败。 */
@@ -661,19 +774,21 @@
     }
     if (/Run \/init as init process/.test(t) && lastPct < 75) step(75, '启动用户空间…');
     var end = t.slice(-500);
+    var prof = global.LihDistro ? LihDistro.login() : { user: 'root', password: 'root', asksPassword: true };
     if (!login.sent && /login:\s*$/.test(end) && settings().autologin !== false) {
       login.sent = true; login.at = Date.now();
-      VM.send('root\r');
-      step(82, '自动登录 guest（root）…');
+      VM.send(prof.user + '\r');
+      step(82, '自动登录 guest（' + prof.user + '）…');
       return;
     }
     if (login.sent && !login.pwSent && !login.shell && /Password:\s*$/.test(end)) {
       login.pwSent = true;
-      VM.send('root\r');
-      step(86, '校验 root 密码…');
+      VM.send((prof.password || '') + '\r');
+      step(86, '校验 ' + prof.user + ' 密码…');
       return;
     }
-    var atShell = /root@[^\r\n:]+:[^\r\n]*#\s*$/.test(end);
+    /* 提示符因发行版而异：Debian 是 root@host:~#，Alpine 是 host:~#；统一认行尾 # / $ */
+    var atShell = !/login:\s*$/.test(end) && /[#$]\s*$/.test(end) && (login.sent || login.pwSent || login.shell);
     if (!login.shell && atShell) {
       login.shell = true;
       onShellReady();
@@ -731,13 +846,28 @@
     log.hidden = false;
     log.classList.add('live', 'show');
     if (log.parentNode !== document.body) document.body.appendChild(log);
+    /* 实时日志是全屏浮层：必须给一个明确的「收起」，否则引导期间整个桌面都点不动 */
+    var head = log.querySelector('.bl-head');
+    if (head && !head.querySelector('#boot-log-close')) {
+      var close = document.createElement('button');
+      close.id = 'boot-log-close';
+      close.type = 'button';
+      close.className = 'boot-log-close';
+      close.textContent = '收起日志';
+      close.addEventListener('click', function (e) { e.stopPropagation(); disableLiveLog(); });
+      head.appendChild(close);
+    }
     startElapsed();
   }
   function disableLiveLog() {
     var log = document.getElementById('boot-log');
-    if (!log || !log.classList.contains('live')) return;
-    log.classList.add('out');
-    setTimeout(function () { if (log.parentNode) log.parentNode.removeChild(log); }, 420);
+    if (!log) return;
+    log.classList.remove('live', 'show');
+    log.hidden = true;
+    if (log.parentNode === document.body) {
+      var holder = document.querySelector('#boot .boot-inner');
+      if (holder) holder.appendChild(log);
+    }
   }
 
   /* ---------------- 桌面外壳 ---------------- */
@@ -749,17 +879,28 @@
     dock.innerHTML = '';
     LihApps.list.forEach(function (app) {
       var b = document.createElement('button');
+      b.type = 'button';
       b.className = 'dock-item'; b.dataset.app = app.id; b.dataset.tip = app.title;
       b.innerHTML = icon(app.icon) + '<span class="dot"></span>';
-      b.addEventListener('click', function () {
-        b.classList.remove('launch'); void b.offsetWidth; b.classList.add('launch');
-        var win = WM.open(app);
-        try { b.blur(); } catch (e) {}
-        var ta = (win && win.el && win.el.querySelector('.term-input')) || document.querySelector('.win.focus .term-input');
-        if (ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) {} } }
-      });
       dock.appendChild(b);
     });
+    /* 一个委托监听：即使图标被重绘 / 动画类被替换，点击也不会丢（修「左侧列表偶尔点不动」） */
+    if (!dock.__lihBound) {
+      dock.__lihBound = true;
+      dock.addEventListener('click', function (e) {
+        var b = e.target.closest('.dock-item');
+        if (!b || !b.dataset.app) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var app = LihApps[b.dataset.app];
+        if (!app) return;
+        b.classList.remove('launch'); void b.offsetWidth; b.classList.add('launch');
+        var win = WM.open(app);
+        try { b.blur(); } catch (err) {}
+        var ta = (win && win.el && win.el.querySelector('.term-input')) || document.querySelector('.win.focus .term-input');
+        if (ta) { try { ta.focus({ preventScroll: true }); } catch (err) { try { ta.focus(); } catch (e2) {} } }
+      });
+    }
     WM.onChange(function (wins) {
       var open = {};
       wins.forEach(function (w) { open[w.app.id] = true; });
@@ -858,6 +999,21 @@
       document.addEventListener('click', function () { menu.hidden = true; });
       menu.addEventListener('click', function (e) { e.stopPropagation(); });
       menu.querySelector('[data-act="restart"]').onclick = function () { menu.hidden = true; restart(); };
+      menu.querySelector('[data-act="export-disk"]').onclick = function () {
+        menu.hidden = true;
+        if (global.LihSetup) LihSetup.exportDisk();
+      };
+      menu.querySelector('[data-act="import-disk"]').onclick = function () {
+        menu.hidden = true;
+        if (!global.LihSetup) return;
+        var inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.lihdisk,application/json';
+        inp.addEventListener('change', function () {
+          if (inp.files && inp.files[0]) LihSetup.importDisk(inp.files[0], null);
+        });
+        inp.click();
+      };
       menu.querySelector('[data-act="clear-disk"]').onclick = function () {
         menu.hidden = true;
         if (confirm('重置虚拟机？会删除本站全部本地数据：localStorage、Cookie、IndexedDB 磁盘与上传缓存、CacheStorage、Service Worker，然后重新加载。')) clearDisk();
@@ -985,9 +1141,15 @@
       if (s && !bootState.finished) { s.classList.add('mini'); enableLiveLog(); startElapsed(); }
     }, 900);
 
-    step(3, '读取内核与磁盘镜像…');
-    Promise.resolve(loadOverlay()).then(function () {
+    /* 启动前先让用户选发行版（可选「记住」，下次直接进）；选了没有镜像的系统会停在选择界面 */
+    var gate = (global.LihSetup && LihSetup.gate) ? LihSetup.gate() : Promise.resolve();
+    gate.then(function () {
+      step(3, '读取内核与磁盘镜像…');
+      return Promise.resolve(loadOverlay());
+    }).then(function () {
       step(10, '探测资源可用性…');
+      var isBuiltin = !global.LihDistro || LihDistro.current().builtin;
+      if (!isBuiltin) return null;
       return Promise.all([
         fetch(A(CFG.kernel), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('内核 HTTP ' + r.status); }),
         fetch(A(CFG.initrd), { method: 'HEAD' }).then(function (r) { if (!r.ok) throw new Error('initrd HTTP ' + r.status); }),

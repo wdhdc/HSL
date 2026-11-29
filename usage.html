@@ -145,10 +145,15 @@ footer{padding:16px 0 0;margin-top:6px;text-align:center;font-size:12px;line-hei
     <a href="#what">1 · 这是什么</a>
     <a href="#start">2 · 快速开始</a>
     <a href="#login">3 · 登录与自动开机</a>
+    <a href="#os">3.1 · 选择发行版</a>
     <a href="#desktop">4 · 桌面与顶栏</a>
     <a href="#apps">5 · 应用一览</a>
+    <a href="#sys">5.1 · 系统配置（14 个指令）</a>
+    <a href="#pkg">5.2 · 软件包管理器</a>
+    <a href="#deskset">5.3 · 桌面设置与脚本</a>
     <a href="#network">6 · 网络（WISP 中继）</a>
     <a href="#persist">7 · 磁盘持久化</a>
+    <a href="#diskio">7.1 · 磁盘改动导出 / 导入</a>
     <a href="#upload">8 · 上传与安装 .deb</a>
     <a href="#keys">9 · 快捷键</a>
     <a href="#perf">10 · 性能参考</a>
@@ -162,10 +167,11 @@ footer{padding:16px 0 0;margin-top:6px;text-align:center;font-size:12px;line-hei
 
 <div class="card" id="what">
   <h2>1 · 这是什么</h2>
-  <p>Linux in HTML 在浏览器标签页里真跑一台 <strong>Debian GNU/Linux 12 (bookworm) i386</strong> 虚拟机。v86 把 x86 CPU 用 WebAssembly JIT 模拟出来，客户机是一块完整的 <strong>384 MB ext4 磁盘镜像</strong>（不是内存 rootfs），所以有真的内核、真的 sysvinit 用户态、真的 dpkg / apt，也有真的 TCP 网络。终端里敲的每条命令都在客户机里真的执行，不是前端演出来的，也不是录屏或 UI 复原。</p>
+  <p>Linux in HTML 在浏览器标签页里真跑一台 <strong>Linux i386</strong> 虚拟机，默认是 <strong>Debian GNU/Linux 12 (bookworm)</strong>，启动前也可以切换成 Alpine 或 Arch（镜像需要自备）。v86 把 x86 CPU 用 WebAssembly JIT 模拟出来，客户机是一块完整的 <strong>384 MB ext4 磁盘镜像</strong>（不是内存 rootfs），所以有真的内核、真的 sysvinit 用户态、真的 dpkg / apt，也有真的 TCP 网络。终端里敲的每条命令都在客户机里真的执行，不是前端演出来的，也不是录屏或 UI 复原。</p>
   <p>页面本体是静态文件，配套一个很小的 Node 服务器 <code>server.js</code>：把静态资源和磁盘分块（支持 HTTP Range，按需读取）发给浏览器，同时提供 WISP 中继，让客户机连得上互联网。</p>
   <div class="chips">
-    <span class="chip">Debian 12 bookworm</span>
+    <span class="chip">Debian 12 bookworm（默认）</span>
+    <span class="chip">Alpine / Arch（自备镜像）</span>
     <span class="chip">内核 6.1.0-50-686</span>
     <span class="chip">v86 · WASM JIT</span>
     <span class="chip">384 MB ext4</span>
@@ -191,7 +197,7 @@ footer{padding:16px 0 0;margin-top:6px;text-align:center;font-size:12px;line-hei
 <div class="card" id="start">
   <h2>2 · 快速开始</h2>
   <p>需要先装好 Node.js（能跑 <code>node</code> 与 <code>npm</code> 即可）。在项目目录里执行：</p>
-  <pre><code>cd linux-in-html
+  <pre><code>cd HSL
 npm install      # 首次运行装依赖，整个项目只有 ws 一个依赖
 node server.js   # 默认 http://127.0.0.1:8080/</code></pre>
   <p>然后用浏览器打开 <code>http://127.0.0.1:8080/</code>。页面会自动开机、自动登录 root，等它进桌面就能用。</p>
@@ -213,6 +219,27 @@ node server.js   # 默认 http://127.0.0.1:8080/</code></pre>
     <li>想自己登一次也行：打开「虚拟机屏幕」应用看 tty1 的 VGA 画面，在 <code>login:</code> 后面输入 <code>root</code>，密码 <code>root</code>（密码不回显）。</li>
     <li>开机时间：单核模拟、没有 KVM，从启动到进桌面大约 <strong>25–40 秒</strong>；首次启动要按需读取磁盘分块，会更接近上限；手机上更慢。</li>
     <li>刷新页面等于重新引导客户机；磁盘上的改动不会丢（见「磁盘持久化」）。</li>
+    <li>启动前会先弹出「选择发行版」卡片，默认是内置 Debian；点「启动」才真正开机，选「记住选择」可以下次跳过。</li>
+  </ul>
+</div>
+
+<div class="card" id="os">
+  <h2>3.1 · 选择发行版</h2>
+  <p>每次打开页面（未勾「记住选择」时）先出现一张全屏卡片，三个选项：</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>发行版</th><th>镜像</th><th>登录</th><th>包管理</th></tr></thead>
+      <tbody>
+        <tr><td>Debian 12</td><td>仓库自带，无需填写</td><td><code>root / root</code></td><td><code>apt</code></td></tr>
+        <tr><td>Alpine</td><td>自备 32 位内核、initrd、磁盘镜像 URL</td><td><code>root</code>，默认空密码</td><td><code>apk</code></td></tr>
+        <tr><td>Arch</td><td>自备 32 位内核、initrd、磁盘镜像 URL</td><td><code>root / root</code></td><td><code>pacman</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li>Alpine / Arch 需要填镜像地址、可选填大小；地址会存在浏览器本地，下次自动带出。</li>
+    <li>v86 只模拟 32 位 x86，必须用 i386 / x86 镜像，64 位内核起不来。</li>
+    <li>不同发行版用不同的 IndexedDB 库名，磁盘改动互不覆盖；换回 Debian 仍是原来那块盘。</li>
   </ul>
 </div>
 
@@ -253,26 +280,25 @@ node server.js   # 默认 http://127.0.0.1:8080/</code></pre>
     <li>打开客户机里的文件、编辑后写回。写入采用 base64 分块追加，写完会回读字节数并比对 sha256 校验，对不上会提示。</li>
   </ul>
 
-  <h3>相机与图库</h3>
+  <h3>软件包管理器</h3>
   <ul>
-    <li>打开相机窗口会自动用浏览器 <code>getUserMedia</code> 申请摄像头权限并直接出预览，不需要再点按钮；浏览器询问时选「允许」。</li>
-    <li>如果之前拒绝过，窗口里会显示失败原因和「重新授权」按钮，点它可以再次发起申请。</li>
-    <li>拍照结果进图库，可删除、可保存 / 下载到本机；关闭窗口会释放摄像头。</li>
-  </ul>
-
-  <h3>计算器</h3>
-  <ul>
-    <li>随手算个数用的小计算器，不必为了算一步退回终端。</li>
+    <li>Dock 左侧的「软件包」窗口，按当前发行版自动用 <code>apt</code> / <code>apk</code> / <code>pacman</code>。</li>
+    <li>输入包名搜索（<code>apt-cache search</code> / <code>apk search</code> / <code>pacman -Ss</code>），点「安装」会先 <code>update</code>、再修复包管理器状态、最后 <code>install -y</code>，全程日志实时滚动。</li>
+    <li>「检查升级」列出可升级包，「全部升级」执行发行版对应的升级命令；安装中可随时「停止」。</li>
   </ul>
 
   <h3>设置</h3>
   <ul>
-    <li>分外观、声音、高级、性能、系统信息、网络几个分区；性能与系统信息读的是客户机实时数据，网络分区管理 WISP 中继与 guest 网络（见下一节）。</li>
+    <li>左侧十个分区：外观、声音、桌面设置、系统配置、软件包、网络、存储与磁盘、高级、性能、系统信息。</li>
+    <li>系统配置、桌面设置、存储与磁盘的细节见下面三节；性能与系统信息读的是客户机实时数据。</li>
+    <li>终端与会话的快捷键在「高级」里可以查看；页面级 <span class="kbd">Ctrl</span>+<span class="kbd">C</span> 在终端窗口内是「有选区先复制，否则发给客户机」。</li>
   </ul>
 
   <h3>虚拟机屏幕</h3>
   <ul>
     <li>显示客户机 tty1 的 VGA 画面。串口或桌面出问题时，可以在这里手动登录、看内核输出。</li>
+    <li>窗口顶部工具栏：<span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">Del</span>（向客户机发重启组合键）、<span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">F1</span> / <span class="kbd">F7</span>（切 tty）、<span class="kbd">Alt</span>+<span class="kbd">Tab</span>。</li>
+    <li>「全网页」把画面铺满整个页面（保留顶栏和返回按钮）；「全屏」调用浏览器 Fullscreen API，按 <span class="kbd">Esc</span> 退出。</li>
   </ul>
 
   <h3>已上传文件</h3>
@@ -283,6 +309,66 @@ node server.js   # 默认 http://127.0.0.1:8080/</code></pre>
   <h3>关于与许可 · 帮助</h3>
   <ul>
     <li>「关于与许可」给出版本与组件许可证信息，「帮助」是快速上手入口；两处都能打开本页。</li>
+  </ul>
+</div>
+
+<div class="card" id="sys">
+  <h2>5.1 · 系统配置（14 个指令）</h2>
+  <p>设置 → 系统配置是一组命令卡，点「执行」就在客户机里真正跑，输出在卡片下方实时回显，跑完显示退出码。命令按发行版生成，Alpine / Arch 会自动换成 <code>apk</code> / <code>pacman</code> 的等价写法。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>指令</th><th>做的事</th></tr></thead>
+      <tbody>
+        <tr><td>换软件源</td><td>把 apt 源换成国内镜像（阿里云 / 清华 / 中科大 / 华为云），并去掉重复的 <code>sources.list</code></td></tr>
+        <tr><td>新增用户</td><td><code>useradd -m -s /bin/bash</code>，可选追加 sudo 组</td></tr>
+        <tr><td>改 root 密码</td><td><code>chpasswd</code> 直接写入新密码</td></tr>
+        <tr><td>改主机名</td><td>写 <code>/etc/hostname</code> 与 <code>/etc/hosts</code>，立即 <code>hostname</code> 生效</td></tr>
+        <tr><td>改时区</td><td>写 <code>/etc/timezone</code> 并链接 <code>/etc/localtime</code></td></tr>
+        <tr><td>改 DNS</td><td>写 <code>/etc/resolv.conf</code>，可填多个服务器</td></tr>
+        <tr><td>开 SSH</td><td>装 openssh-server、生成主机密钥、启动服务并设为开机自启</td></tr>
+        <tr><td>装 CA 证书</td><td><code>ca-certificates</code> + <code>update-ca-certificates</code></td></tr>
+        <tr><td>键盘布局</td><td>写 <code>/etc/default/keyboard</code></td></tr>
+        <tr><td>磁盘占用</td><td><code>df -h</code>、<code>du</code> 找出大目录</td></tr>
+        <tr><td>已装软件包</td><td>列出顶层已安装包与版本</td></tr>
+        <tr><td>清缓存</td><td><code>apt clean</code>、清 <code>/usr/share/doc</code>、<code>locale</code> 等可删内容</td></tr>
+        <tr><td>升级系统</td><td>先修复包管理器，再 <code>update &amp;&amp; upgrade</code></td></tr>
+        <tr><td>修复包管理器</td><td><code>dpkg --configure -a</code>、<code>apt -f install</code>、重装 <code>less</code>、补 perl 组件、去重源</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>「修复包管理器」是内置镜像装包前的必要一步：镜像压缩时删过文件，dpkg 里留下半配置状态，不修就会一直报 <code>Unmet dependencies</code>。修复要下载几十 MB，串口通道下需要几分钟。</p>
+</div>
+
+<div class="card" id="pkg">
+  <h2>5.2 · 软件包管理器</h2>
+  <ul>
+    <li>入口在 Dock 左侧「软件包」图标，也可以从设置 → 软件包打开。</li>
+    <li>搜索框输入关键词，回车或点「搜索」；结果带包名、版本、一句话说明。点某一项的「安装」开始装。</li>
+    <li>安装是一个后台任务：<code>update</code> → <code>repair</code> → <code>install</code>，输出按字节偏移流式读回，不会因为日志太长把终端刷爆。</li>
+    <li>「检查升级」「全部升级」对应 <code>apt list --upgradable</code> 与 <code>apt upgrade</code>（Alpine 用 <code>apk upgrade</code>，Arch 用 <code>pacman -Syu</code>）。</li>
+    <li>任务跑着可以点「停止」；关闭窗口不会杀任务，下次打开还能看到状态。</li>
+  </ul>
+</div>
+
+<div class="card" id="deskset">
+  <h2>5.3 · 桌面设置与脚本</h2>
+  <p>这里说的「桌面」是装在客户机里的图形桌面，不是外面这层网页桌面。四种方案，按占用从低到高：</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>方案</th><th>内容</th><th>大致占用</th></tr></thead>
+      <tbody>
+        <tr><td>纯控制台</td><td>不装图形，只补常用命令行工具（curl、vim、git、htop）</td><td>十几 MB</td></tr>
+        <tr><td>TUI 工具集</td><td>tmux、htop、mc、nano、tree 等终端界面工具</td><td>几十 MB</td></tr>
+        <tr><td>TWM 精简图形</td><td>Xorg + TWM + xterm + 字体，<code>--no-install-recommends</code></td><td>约 90 MB 起，脚本先查空间</td></tr>
+        <tr><td>LXDE 桌面</td><td>完整 LXDE + 中文输入法基础包</td><td>≥1.5 GB，内置盘会直接拒绝</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li>每个方案卡片都能展开脚本全文，可复制到终端自己改；脚本在 <code>assets/desktop/*.sh</code>。</li>
+    <li>脚本自己判断发行版：Debian 走 <code>apt</code>、Alpine 走 <code>apk</code>、Arch 走 <code>pacman</code>；Debian 分支会先修 dpkg 状态再装。</li>
+    <li>装完 TWM 后执行 <code>start-gui.sh</code> 起 X，再在虚拟机屏幕里看 tty1 的图形画面；串口终端仍然是文本界面。</li>
+    <li>内置 384 MB 盘只剩约 100 MB，TWM 要留够空间；LXDE 脚本检测到空间不足会以退出码 75 结束，并提示换更大的自定义磁盘镜像。</li>
   </ul>
 </div>
 
@@ -338,9 +424,19 @@ printf 'nameserver 192.168.86.1\n' > /etc/resolv.conf</code></pre>
     <li>客户机是一块完整的 384 MB ext4 磁盘镜像，不是内存 rootfs。你在 guest 里装的包、改的文件、写的脚本都真在这块盘上。</li>
     <li>磁盘写入的块存在浏览器的 <strong>IndexedDB</strong> 里：刷新页面、关掉浏览器再打开，改动还在，可以接着用。</li>
     <li>每个浏览器一份，互不相通。换浏览器、换设备、开无痕窗口，看到的都是另一份磁盘（或出厂状态）。</li>
-    <li>想回到干净状态：设置里提供「清除磁盘改动」，清掉之后下次启动就是出厂镜像。</li>
+    <li>想回到干净状态：设置里提供「重置虚拟机」，会删除本站全部本地数据（localStorage、Cookie、IndexedDB、缓存）并重新加载，下次启动就是出厂镜像。</li>
     <li>上传的文件、桌面上 .deb 安装出来的图标也存在浏览器本地（IndexedDB / localStorage），换浏览器同样看不到。</li>
     <li>清除浏览器站点数据会把上面这些都清掉（磁盘改动、设置、上传记录）。想长期保留，就别清站点数据。</li>
+  </ul>
+</div>
+
+<div class="card" id="diskio">
+  <h2>7.1 · 磁盘改动导出 / 导入</h2>
+  <ul>
+    <li>电源菜单 →「导出磁盘改动…」：把 IndexedDB 里有改动的块打包成 <code>.lihdisk</code>（JSON，<code>blockSize=256</code>，块内容 base64）。只导出改动块，通常比整盘小很多。</li>
+    <li>电源菜单 →「导入磁盘改动…」：选一个 <code>.lihdisk</code>，先校验块大小、块号范围，再清空当前改动、批量写入并重新加载虚拟机。</li>
+    <li>用途：换浏览器 / 换设备继续用同一块盘；把装好环境的状态发给别人；备份后再做危险操作。</li>
+    <li>导入会覆盖当前这份磁盘改动，导入前建议先导出备份。</li>
   </ul>
 </div>
 
@@ -366,7 +462,12 @@ printf 'nameserver 192.168.86.1\n' > /etc/resolv.conf</code></pre>
         <tr><td>终端粘贴</td><td><span class="kbd">Ctrl</span> + <span class="kbd">Shift</span> + <span class="kbd">V</span>，或系统粘贴</td></tr>
         <tr><td>命令补全</td><td><span class="kbd">Tab</span></td></tr>
         <tr><td>翻命令历史</td><td><span class="kbd">↑</span> / <span class="kbd">↓</span></td></tr>
-        <tr><td>中断当前命令</td><td><span class="kbd">Ctrl</span> + <span class="kbd">C</span></td></tr>
+        <tr><td>中断当前命令</td><td><span class="kbd">Ctrl</span> + <span class="kbd">C</span>（终端有选区时先复制，再发中断）</td></tr>
+        <tr><td>页面复制 / 粘贴</td><td><span class="kbd">Ctrl</span> + <span class="kbd">C</span> / <span class="kbd">V</span>：焦点不在输入框时按选区复制；在终端里粘贴走 <span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">V</span></td></tr>
+        <tr><td>虚拟机屏幕：重启</td><td>工具栏 <span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">Del</span></td></tr>
+        <tr><td>虚拟机屏幕：切 tty</td><td><span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">F1</span> / <span class="kbd">F7</span></td></tr>
+        <tr><td>虚拟机屏幕：切窗口</td><td><span class="kbd">Alt</span>+<span class="kbd">Tab</span>（发给客户机）</td></tr>
+        <tr><td>退出全屏</td><td><span class="kbd">Esc</span></td></tr>
         <tr><td>结束输入 / 登出</td><td><span class="kbd">Ctrl</span> + <span class="kbd">D</span></td></tr>
         <tr><td>清屏</td><td><span class="kbd">Ctrl</span> + <span class="kbd">L</span></td></tr>
         <tr><td>删掉整行</td><td><span class="kbd">Ctrl</span> + <span class="kbd">U</span></td></tr>
@@ -396,9 +497,12 @@ printf 'nameserver 192.168.86.1\n' > /etc/resolv.conf</code></pre>
   <ul>
     <li>没有 GPU 加速、没有声卡直通。</li>
     <li>guest 网卡在 v86 里叫 <code>enp0s10</code>；网上教程里的 <code>eth0</code> / <code>ens33</code> 配置别直接照抄。</li>
-    <li>镜像不带 CA 证书，https 需要先 <code>apt-get install -y ca-certificates</code>。</li>
+    <li>内置镜像为压缩体积删过文件，dpkg 里留下半配置状态；装包前先跑「设置 → 系统配置 → 修复包管理器」，否则会报 <code>Unmet dependencies</code>。</li>
+    <li>内置 384 MB 盘只剩约 100 MB，装不下完整 X11 / LXDE；TWM 精简方案也要先完成 apt 修复。</li>
+    <li>Alpine / Arch 需要自备 32 位（i386 / x86）内核、initrd 和磁盘镜像；v86 跑不了 64 位系统。</li>
     <li>通过串口单次注入的文件不要太大，几十 KB 级别最稳。</li>
     <li>只有一块 384 MB 磁盘，装大包之前先 <code>df -h</code> 看看空间。</li>
+    <li>「导出 / 导入磁盘改动」用的是浏览器 IndexedDB；无痕窗口或清理浏览器数据后，本地改动会消失，重要状态先导出。</li>
     <li>中继和磁盘分块都要经过浏览器与本机 / 服务器，网络差时首次加载和 apt 都会慢。</li>
     <li>每个浏览器的磁盘互相独立，A 浏览器里装的东西不会在 B 浏览器里出现。</li>
   </ul>
@@ -418,13 +522,16 @@ printf 'nameserver 192.168.86.1\n' > /etc/resolv.conf</code></pre>
   <p>如果报的是 <code>Could not resolve host</code> 而不是连接超时，问题在 DNS：确认 <code>server.js</code> 还在跑（它同时负责 <code>/dns-query</code>），再确认本机能解析域名；Pages 模式下没有这个路由，会回落到公网 DoH，浏览器访问不到 <code>cloudflare-dns.com</code> 时就只能靠 IP 直连。</p>
 
   <h3>apt-get update 失败</h3>
-  <p>先确认网络验证通过（上面那个 curl 返回 200）。apt 源默认指向阿里云，国内一般没问题；换源就改 <code>/etc/apt/sources.list.d/debian.sources</code>。磁盘满了会报空间不足，用 <code>df -h</code> 看一眼。</p>
+  <p>先确认网络验证通过（上面那个 curl 返回 200）。apt 源默认指向阿里云，国内一般没问题；用「系统配置 → 换软件源」或改 <code>/etc/apt/sources.list.d/debian.sources</code> 换源。镜像里 <code>sources.list</code> 与 <code>debian.sources</code> 可能重复，<code>W: Target Packages is configured multiple times</code> 属于警告，不阻塞；修复包管理器会顺手注释掉重复那份。磁盘满了会报空间不足，用 <code>df -h</code> 看一眼。</p>
 
   <h3>curl https:// 报证书错误</h3>
-  <p>镜像没带 CA 证书，先 <code>apt-get install -y ca-certificates</code>。</p>
+  <p>镜像原本没带 CA 证书。跑一次「设置 → 系统配置 → 修复包管理器」会装 <code>ca-certificates</code>；也可以手动 <code>apt-get install -y ca-certificates</code>。</p>
 
-  <h3>相机打不开 / 黑屏</h3>
-  <p>浏览器弹权限询问时选允许；之前点过拒绝，就在相机窗口里点「重新授权」。部分浏览器要求页面在前台，或者要求 https 页面才给摄像头权限。</p>
+  <h3>装软件报 Unmet dependencies</h3>
+  <p>内置镜像的 dpkg 有半配置包（perl、less 等）。打开「设置 → 系统配置 → 修复包管理器」跑一遍：它会升级 perl 组件、补 less、去重 apt 源、再 <code>apt -f install</code>。跑完再装包。修复要下载几十 MB，串口通道下几分钟起步。</p>
+
+  <h3>「全网页」和「全屏」有什么区别</h3>
+  <p>「全网页」是把虚拟机画面铺满浏览器页面，顶栏和返回按钮还在；「全屏」走浏览器 Fullscreen API，连地址栏一起隐藏，按 <span class="kbd">Esc</span> 退出。两者都只是显示放大，不改变客户机分辨率。</p>
 
   <h3>刷新以后装的东西还在吗</h3>
   <p>在。磁盘改动存在 IndexedDB 里，刷新只是重新引导；清除站点数据或者换浏览器才会丢。</p>
@@ -443,8 +550,13 @@ printf 'nameserver 192.168.86.1\n' > /etc/resolv.conf</code></pre>
 assets/css/desktop.css    桌面、顶栏、Dock、窗口样式
 assets/js/term.js         终端渲染器（ttyS0）
 assets/js/wm.js           窗口管理器、桌面、顶栏、工作区
-assets/js/apps.js         终端 / 文件 / 编辑器 / 相机 / 图库 / 计算器 / 设置等应用
+assets/js/apps.js         终端 / 文件 / 编辑器 / 软件包管理器 / 设置等应用
 assets/js/extras.js       附加应用与工具（虚拟机屏幕、关于、帮助等）
+assets/js/distro.js       发行版配置层：包管理命令、镜像源、脚本生成、后台任务
+assets/js/desktop.js      虚拟机屏幕工具栏、全网页 / 全屏
+assets/js/setup.js        发行版选择器、设置分区、软件包管理器、页面快捷键
+assets/css/hsl-extras.css 弹窗、设置侧栏、包管理器、发行版选择器样式
+assets/desktop/           桌面方案脚本（console / tui / twm / lxde / start-gui）
 assets/js/boot.js         引导流程、串口自动登录、guest 网络配置
 assets/js/anim.js         界面动效
 assets/js/bridge.js       与 v86 / WISP / IndexedDB 之间的桥接
